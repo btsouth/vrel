@@ -1,0 +1,14 @@
+vrel bundles and links code from the following open-source projects:
+
+1. tui (Vercel Labs)
+   Repository: https://github.com/vercel-labs/tui
+   License: Apache-2.0
+   Copyright Vercel Labs
+
+2. scriptc runtime (Vercel Labs)
+   Repository: https://github.com/vercel-labs/scriptc
+   License: Apache-2.0
+   Copyright Vercel Labs
+
+Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0

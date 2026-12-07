@@ -1,0 +1,55 @@
+{
+  "name": "vreldev",
+  "version": "0.1.0",
+  "description": "The debugger for coding agent sessions: why the prompt cache broke, which command keeps failing and where the context went. Claude Code, Codex, Antigravity and Gemini CLI.",
+  "license": "MIT",
+  "homepage": "https://vrel.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/btsouth/vrel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/btsouth/vrel/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "gemini",
+    "ai-agents",
+    "tui",
+    "observability",
+    "prompt-cache",
+    "mcp",
+    "cli"
+  ],
+  "type": "module",
+  "bin": {
+    "vrel": "./npm/vrel.cjs"
+  },
+  "files": [
+    "npm/vrel.cjs",
+    "dist-npm",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node src/cli.ts",
+    "demo": "node src/cli.ts demo",
+    "build": "SCRIPTC_CODEGEN_SERVER=0 scriptc build src/cli.ts -o dist/vrel",
+    "build:npm": "rm -rf dist-npm && tsc -p tsconfig.npm.json && node scripts/prep-npm-bin.mjs",
+    "prepublishOnly": "npm run build:npm && npm test",
+    "coverage": "scriptc coverage src/cli.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "tui": "0.3.0"
+  },
+  "devDependencies": {
+    "scriptc": "0.5.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,23 @@
+# vrel
+
+> vrel is a local debugger for coding agent sessions. It reads the transcripts that Claude Code, Codex CLI, Antigravity and Gemini CLI write to disk and reports why tokens were wasted: which turn broke the prompt cache and what caused it, which commands failed or looped, where the context went (every input token by what was being read: tool output by tool, tool calls, system prompt and tools, memory files, carried thinking, prompts), and which threads are near their context limit. It has a terminal UI and a headless CLI with JSON output. Everything runs locally; there is no account and no telemetry.
+
+Run it with `npx vreldev` (Node.js 24+) or install the standalone binary with `curl -fsSL https://vrel.dev/install.sh | sh`.
+
+For an agent, the useful commands are headless: `vrel doctor --json` (findings across recent sessions, each with a cause, evidence, token impact and a fix; tool failures come with the number of tool calls in the window, and failed checks such as tests, builds and linters are counted apart by command name), `vrel inspect latest` (one session as JSON), `vrel sessions` (list sessions; each names its `agent`, the tool that wrote it: `claude-code`, `codex`, `antigravity` or `gemini-cli`, and `found[]` counts every session on disk per tool) and `vrel handoff <id>` (redacted markdown to continue work in a fresh thread). Findings have unique, stable ids (the same in `inspect`), a fixed order (severity, then `impact.basis`: `resent` uncached tokens after a cache bust, `carried` tokens mostly read from cache, or `count`; then tokens), and `impact.sessions`; tool failures list their most repeated failing calls with an example session and turn. Context pressure counts only sessions whose context window is recorded in the transcript or shown by that session's own requests (`inspect` gives `context.window: null` otherwise), and forked transcripts' repeated requests are counted once (`duplicateRequestsSkipped`). JSON has no dollar figures unless `--usd` is passed, and `doctor`, `stats`, `inspect` and `sessions` say when they were generated (`generatedAt`) and over what window. Every command answers `--help`. Every JSON document carries `schemaVersion`; with `--json` an error is JSON on stdout and text on stderr. Exit codes: 0 success, 1 runtime failure, 2 usage error. The TUI commands need an interactive terminal.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/btsouth/vrel/main/README.md): what vrel finds, install, commands, the TUI, wire capture, privacy.
+- [Agent skill](https://raw.githubusercontent.com/btsouth/vrel/main/skills/vrel/SKILL.md): how an agent should run vrel and act on its output. Install with `npx skills add btsouth/vrel`.
+- [AGENTS.md](https://raw.githubusercontent.com/btsouth/vrel/main/AGENTS.md): repository layout, rules and recipes for agents changing vrel itself.
+
+## Install
+
+- [install.sh](https://vrel.dev/install.sh): installer for macOS and glibc Linux; verifies the release checksum.
+- [Releases](https://github.com/btsouth/vrel/releases): standalone binaries for macOS, Linux and Windows with `SHA256SUMS.txt`.
+- [npm package](https://www.npmjs.com/package/vreldev): `npx vreldev`.
+
+## Source
+
+- [GitHub repository](https://github.com/btsouth/vrel): MIT licensed TypeScript, built on tui and compiled with scriptc.

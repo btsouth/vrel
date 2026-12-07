@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="description" content="The debugger for coding agent sessions. vrel reads your local Claude Code, Codex, Antigravity and Gemini CLI sessions and tells you why the prompt cache broke, which command keeps failing and where the context went.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://vrel.dev/">
+  <meta property="og:title" content="vrel | The debugger for coding agent sessions">
+  <meta property="og:description" content="Reads your local Claude Code, Codex, Antigravity and Gemini CLI sessions and tells you why the prompt cache broke, which command keeps failing and where the context went.">
+  <meta property="og:image" content="https://vrel.dev/media/hero-session.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="vrel | The debugger for coding agent sessions">
+  <meta name="twitter:description" content="Find out why your agent's cache broke, which command keeps failing and where the context went. Local, one binary, built for agents.">
+  <meta name="twitter:image" content="https://vrel.dev/media/hero-session.png">
+  <title>vrel | The debugger for coding agent sessions</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body id="top">
+  <header class="site-header wrap">
+    <a class="wordmark" href="#top" aria-label="vrel home"><span class="mark" aria-hidden="true">›_</span>vrel</a>
+    <nav aria-label="Main navigation">
+      <a href="#features">Features</a>
+      <a href="#agents">For agents</a>
+      <a href="https://github.com/btsouth/vrel">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap" aria-labelledby="headline">
+      <div class="intro">
+        <p class="label"><span class="signal" aria-hidden="true"></span> The debugger for coding agent sessions</p>
+        <h1 id="headline">Your agent's cache broke.<br> Find out <em>why</em>.</h1>
+        <p class="lede">vrel reads the Claude Code, Codex, Antigravity and Gemini CLI sessions already on your disk and reports, with evidence, why the prompt cache broke, which command keeps failing and what is filling the context window. Local, no account, nothing uploaded.</p>
+      </div>
+
+      <div class="install" aria-label="Install vrel">
+        <div class="methods" role="group" aria-label="Installation method" hidden>
+          <button type="button" data-method="npx" aria-pressed="true">npx</button>
+          <button type="button" data-method="curl" aria-pressed="false">curl</button>
+          <button type="button" data-method="source" aria-pressed="false">Source</button>
+        </div>
+        <div class="command">
+          <span aria-hidden="true">$</span>
+          <pre id="install-command"><code>npx vreldev</code></pre>
+          <button class="copy" type="button" hidden>Copy</button>
+        </div>
+        <p class="install-note" id="install-note">Runs on macOS, Linux and Windows with Node.js 24 or newer. For the report, try <code>npx vreldev doctor</code>.</p>
+        <span id="copy-status" class="sr-only" role="status"></span>
+        <noscript><p class="install-note"><a href="https://github.com/btsouth/vrel#quick-start">See npm, native binary, and source install options</a></p></noscript>
+      </div>
+    </section>
+
+    <figure class="capture wrap">
+      <div class="terminal">
+        <div class="screen">
+          <div class="screen-fallback">
+            <span class="label">Demo trace</span>
+            <p>Follow a cache bust from the fleet to the tool schema that changed.</p>
+            <code>vrel demo</code>
+          </div>
+          <video id="demo-video" autoplay muted loop playsinline preload="metadata" poster="./media/hero-fleet.png" aria-label="Screen recording of vrel isolating a cache bust in Fleet, opening the failing turn, showing the MCP tool schema diff, and reviewing Audit">
+            <source src="./media/vrel-launch.mp4" type="video/mp4">
+          </video>
+        </div>
+      </div>
+      <figcaption>
+        <span>Built-in demo trace</span>
+        <span class="terminal-actions">
+          <button type="button" id="playback" hidden aria-controls="demo-video">Pause video</button>
+          <a href="./media/hero-session.png">Open full-size screenshot <span aria-hidden="true">↗</span></a>
+        </span>
+      </figcaption>
+    </figure>
+
+    <section class="features wrap" id="features" aria-labelledby="features-heading">
+      <h2 id="features-heading">What your sessions spent, and why.</h2>
+      <div class="feature-grid">
+        <article>
+          <div class="feature-symbol autopsy" aria-hidden="true">−<span>+</span></div>
+          <h3>Why the cache broke</h3>
+          <p>Every bust gets the cause the transcript supports: the reason the API recorded, a pause longer than the cache lifetime, a model change, a compaction, a changed tool list. When the transcript does not show it, vrel says so.</p>
+        </article>
+        <article>
+          <div class="feature-symbol waterfall" aria-hidden="true"><i></i><i></i><i></i></div>
+          <h3>What keeps failing</h3>
+          <p>Press <code>x</code> to land on the exact failing command, its arguments and its error output, including loops where the agent retried the same call.</p>
+        </article>
+        <article>
+          <div class="feature-symbol wire" aria-hidden="true">[&nbsp;↳&nbsp;]</div>
+          <h3>Where the context went</h3>
+          <p>What the window is made of by source and tool, what a session costs before your first prompt, and the single outputs that have been riding along for sixty turns.</p>
+        </article>
+        <article>
+          <div class="feature-symbol logs" aria-hidden="true">›_</div>
+          <h3>One report for everything</h3>
+          <p><code>vrel doctor</code> scans a week of sessions from every agent in seconds and prints what to fix. Tokens by default, not dollars.</p>
+        </article>
+      </div>
+    </section>
+    <section class="features agents wrap" id="agents" aria-labelledby="agents-heading">
+      <h2 id="agents-heading">Built for your agent to run.</h2>
+      <div class="agent-prompt" aria-label="Agent prompt">
+        <div class="command">
+          <span aria-hidden="true">›</span>
+          <pre><code>Run `npx vreldev doctor --json` and fix what is wasting tokens in my sessions.</code></pre>
+        </div>
+        <p class="install-note">An agent can dig the totals out of the raw logs by itself: in a test that took about seven minutes and 39 tool calls. With vrel a fresh agent had the full walkthrough and a list of fixes in under two minutes. The report is JSON, the same way every time. Every command answers <code>--help</code> and has a <code>--json</code> form with a schema version. Install the skill with <code>npx skills add btsouth/vrel</code>, or connect a running vrel over MCP with <code>vrel mcp</code>. Agents can start at <a href="/llms.txt">llms.txt</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <a class="wordmark" href="#top" aria-label="vrel home"><span class="mark" aria-hidden="true">›_</span>vrel</a>
+    <div>
+      <span class="footer-note">An independent project. Built with <a href="https://github.com/vercel-labs/tui">tui</a> and <a href="https://github.com/vercel-labs/scriptc">scriptc</a>.</span>
+      <a href="https://github.com/btsouth/vrel/releases">Releases</a>
+      <a href="https://github.com/btsouth/vrel">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </footer>
+
+  <script>
+    const methods = document.querySelector('.methods');
+    const command = document.querySelector('.command');
+    const code = command.querySelector('code');
+    const copy = document.querySelector('.copy');
+    const note = document.querySelector('#install-note');
+    const status = document.querySelector('#copy-status');
+    const choices = {
+      npx: ['npx vreldev', 'Runs on macOS, Linux and Windows with Node.js 24 or newer. For the report, try ', 'npx vreldev doctor'],
+      curl: ['curl -fsSL https://vrel.dev/install.sh | sh', 'One native binary of about 8 MB for macOS and Linux, installed to ~/.local/bin. Then run ', 'vrel'],
+      source: ['git clone https://github.com/btsouth/vrel.git\ncd vrel\nnpm ci\nnpm run build\n./dist/vrel', 'Build the native binary with Node.js 24+ and a platform linker.']
+    };
+
+    methods.hidden = false;
+    copy.hidden = false;
+    methods.addEventListener('click', (event) => {
+      const method = event.target.closest('[data-method]');
+      if (!method) return;
+      for (const button of methods.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(button === method));
+      }
+      const [script, description, demo] = choices[method.dataset.method];
+      command.hidden = !script;
+      code.textContent = script;
+      note.textContent = description;
+      if (demo) {
+        const example = document.createElement('code');
+        example.textContent = demo;
+        note.replaceChildren(description, example, '.');
+      }
+      copy.textContent = 'Copy';
+      status.textContent = '';
+    });
+
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        copy.textContent = 'Copied';
+        status.textContent = 'Install command copied.';
+      } catch {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = 'Install command selected. Copy it with your keyboard.';
+      }
+    });
+
+    const video = document.querySelector('#demo-video');
+    const playback = document.querySelector('#playback');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const updatePlayback = () => {
+      playback.textContent = video.paused ? 'Play video' : 'Pause video';
+    };
+    if (motion.matches) {
+      video.autoplay = false;
+      video.pause();
+    }
+    motion.addEventListener('change', (event) => {
+      if (event.matches) video.pause();
+    });
+    video.addEventListener('loadedmetadata', () => {
+      playback.hidden = false;
+      if (motion.matches) video.pause();
+      updatePlayback();
+    });
+    video.addEventListener('play', updatePlayback);
+    video.addEventListener('pause', updatePlayback);
+    playback.addEventListener('click', () => {
+      if (video.paused) {
+        video.play().catch(() => {
+          playback.hidden = true;
+        });
+      } else {
+        video.pause();
+      }
+    });
+  </script>
+</body>
+</html>

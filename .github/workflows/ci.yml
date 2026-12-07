@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - name: Smoke-test the native build
+        env:
+          SCRIPTC_CODEGEN_SERVER: '0'
+        run: |
+          mkdir -p dist
+          npx --no-install scriptc build src/cli.ts -o dist/vrel
+          bash scripts/smoke.sh dist/vrel
+      - name: Smoke-test the npm package
+        run: |
+          npm run build:npm
+          node npm/vrel.cjs --version
+          node npm/vrel.cjs inspect demo > /dev/null
+          npm pack --dry-run

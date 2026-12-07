@@ -1,0 +1,14 @@
+{
+  "name": "vrel",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "site"
+  },
+  "routes": [
+    { "pattern": "vrel.dev", "custom_domain": true },
+    { "pattern": "www.vrel.dev", "custom_domain": true }
+  ]
+}

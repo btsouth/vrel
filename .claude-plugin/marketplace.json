@@ -1,0 +1,15 @@
+{
+  "name": "vrel",
+  "description": "vrel, the debugger for coding agent sessions: why the prompt cache broke, which command keeps failing and where the context went.",
+  "owner": {
+    "name": "Tyler South",
+    "url": "https://github.com/btsouth"
+  },
+  "plugins": [
+    {
+      "name": "vrel",
+      "source": "./",
+      "description": "Find what wastes tokens in Claude Code, Codex, Antigravity and Gemini CLI sessions: why the prompt cache broke, which command keeps failing and where the context went."
+    }
+  ]
+}

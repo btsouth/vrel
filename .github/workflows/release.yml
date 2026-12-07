@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A release is only built from a tag that names the version in package.json
+  # (v0.1.0, or a prerelease of it such as v0.1.0-rc.1).
+  check-tag:
+    name: Check the tag against package.json
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag=${GITHUB_REF_NAME#v}
+          if [[ "$tag" != "$version" && "$tag" != "$version"-* ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: check-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+            executable: vrel
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            executable: vrel
+          - runner: macos-15
+            platform: darwin-arm64
+            executable: vrel
+          - runner: macos-15-intel
+            platform: darwin-x64
+            executable: vrel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - name: Build and package native executable
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXECUTABLE: ${{ matrix.executable }}
+          SCRIPTC_CODEGEN_SERVER: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p dist payload
+          npx --no-install scriptc build src/cli.ts -o "dist/$EXECUTABLE"
+          mv "dist/$EXECUTABLE" "payload/$EXECUTABLE"
+
+          shopt -s nullglob
+          icu=(dist/icudt*.dat)
+          if (( ${#icu[@]} > 0 )); then
+            mv "${icu[@]}" payload/
+          fi
+
+          case "$RUNNER_OS" in
+            Linux)
+              strip --strip-unneeded "payload/$EXECUTABLE"
+              # site/install.sh tells people which glibc the binary needs; fail if that changes.
+              need=$(objdump -T "payload/$EXECUTABLE" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)
+              if [[ "$(printf '%s\n' "$need" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]]; then
+                echo "The Linux binary needs $need, newer than the 2.35 the installer checks for" >&2
+                exit 1
+              fi
+              ;;
+            macOS)
+              strip -x "payload/$EXECUTABLE"
+              codesign --force --sign - "payload/$EXECUTABLE"
+              codesign --verify "payload/$EXECUTABLE"
+              ;;
+          esac
+
+          cp LICENSE THIRD_PARTY_NOTICES.txt payload/
+
+          bash scripts/smoke.sh "payload/$EXECUTABLE"
+          (
+            cd payload
+            tar -czf "../vrel-$PLATFORM.tar.gz" "$EXECUTABLE" LICENSE THIRD_PARTY_NOTICES.txt icudt*.dat
+          )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vrel-${{ matrix.platform }}
+          path: vrel-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+  # scriptc 0.5.0 overflows its stack compiling this program on a Windows host, so the Windows
+  # executable is cross-compiled on Linux and then tested on Windows.
+  windows-build:
+    name: Build windows-x64
+    needs: check-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - run: npm ci
+      - name: Cross-compile the Windows executable
+        env:
+          SCRIPTC_CODEGEN_SERVER: '0'
+          SCRIPTC_TARGET: x86_64-windows-gnu
+          # @scriptc/runtime-win32-x64-msvc 0.5.0; update with the scriptc version in package.json.
+          WINDOWS_RUNTIME_SHA256: ef41aadd77e892ffd96685d7d4c54d13db9972061fe1b8100ffba7b73cdf668a
+        run: |
+          set -euo pipefail
+          # The Windows runtime pack is not in the lockfile (npm does not install another
+          # platform's pack), so its archive is checked against a pinned hash before it is used.
+          version=$(node -p "require('./node_modules/scriptc/package.json').version")
+          pack=$(npm pack --silent "@scriptc/runtime-win32-x64-msvc@$version")
+          echo "$WINDOWS_RUNTIME_SHA256  $pack" | sha256sum --check
+          npm install --no-save --no-audit --no-fund "./$pack"
+          rm "$pack"
+          mkdir -p dist payload
+          npx --no-install scriptc build src/cli.ts -o dist/vrel.exe
+          mv dist/vrel.exe payload/vrel.exe
+          cp LICENSE THIRD_PARTY_NOTICES.txt payload/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-payload
+          path: payload/
+          if-no-files-found: error
+
+  windows-test:
+    name: Test windows-x64
+    needs: windows-build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-payload
+          path: payload
+      - name: Smoke-test and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/smoke.sh payload/vrel.exe
+          (
+            cd payload
+            tar -czf ../vrel-windows-x64.tar.gz vrel.exe LICENSE THIRD_PARTY_NOTICES.txt
+          )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vrel-windows-x64
+          path: vrel-windows-x64.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [build, windows-test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vrel-*
+          path: release
+          merge-multiple: true
+      - name: Verify release assets and generate checksums
+        working-directory: release
+        run: |
+          assets=(
+            vrel-darwin-arm64.tar.gz
+            vrel-darwin-x64.tar.gz
+            vrel-linux-arm64.tar.gz
+            vrel-linux-x64.tar.gz
+            vrel-windows-x64.tar.gz
+          )
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          options=()
+          if [[ "${GITHUB_REF_NAME%%+*}" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${options[@]}" release/*.tar.gz release/SHA256SUMS.txt

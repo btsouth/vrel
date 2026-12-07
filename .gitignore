@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-npm/
+.wrangler/
+*.tgz
+.DS_Store
+*.log
+.vrel/
+LAUNCH-X.md
+
