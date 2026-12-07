@@ -223,10 +223,10 @@ function buildChoreography(binaryMb: string, startupMs: string): CapturedFrame[]
   app.press("a");
   app.settle();
 
-  // --- OUTRO CARD (3.0s) ---
+  // --- OUTRO CARD (2.5s, short so a looping player gets back to the opening quickly) ---
   frames.push({
     kind: "outro",
-    durationSec: 3.0,
+    durationSec: 2.5,
     accentMode: "cyan",
     binaryMb,
     startupMs,
@@ -698,7 +698,9 @@ async function main(): Promise<void> {
         console.log(`[media] saved still media/${f.saveStillAs}`);
       }
     }
-    // ffmpeg concat demuxer requires repeating the final file
+    // ffmpeg concat demuxer requires repeating the final file. The repeat is shown for the
+    // last duration a second time, so the output is cut to the planned length with -t below.
+    const totalSec = frames.reduce((sum, f) => sum + f.durationSec, 0);
     const lastFramePath = join(tmpDir, `frame-${String(frames.length - 1).padStart(4, "0")}.png`);
     concatLines.push(`file '${lastFramePath}'`);
 
@@ -730,6 +732,8 @@ async function main(): Promise<void> {
         "17",
         "-movflags",
         "+faststart",
+        "-t",
+        totalSec.toFixed(3),
         mp4Path,
       ],
       { stdio: "inherit" },
