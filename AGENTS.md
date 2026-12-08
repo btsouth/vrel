@@ -127,6 +127,10 @@ also be looked at: `createTestApp` from `tui` renders the app without a terminal
 
 ## Releases
 
+Before tagging `vX.Y.Z`, write `release-notes/vX.Y.Z.md` for the people who use vrel (what was fixed or
+changed, then the install block) and commit it. The release workflow publishes that file as the release
+notes and refuses to start without it; notes generated from PR titles are never published.
+
 Tags matching `v*` run `.github/workflows/release.yml`, which builds and smoke-tests the
 binary on five targets, writes `SHA256SUMS.txt` and publishes a GitHub Release. `site/install.sh`
 installs from the latest release and verifies the checksum. The npm package is published
