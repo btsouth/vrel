@@ -718,7 +718,10 @@ const UNKNOWN_CAUSE_FIX: Record<"anthropic" | "openai" | "gemini", string> = {
 export function bustFix(autopsy: CacheAutopsy | undefined, provider?: Turn["provider"]): string {
   const cause = classifyBustCause(autopsy);
   if (cause === "ttl5m" && autopsy?.rootCause.includes("5m subagent cache")) {
-    return `${PAUSE_FIX} For Claude Code subagents, subagentPromptCacheTtl "1h" keeps the cache through pauses up to an hour (a 1h cache write counts as 2x input).`;
+    return 'For Claude Code subagents, set subagentPromptCacheTtl to "1h" to keep the cache through pauses up to an hour (1h cache writes count as 2x input).';
+  }
+  if (cause === "toolSchema" && /^tool choice/i.test(autopsy?.rootCause ?? "")) {
+    return "Keep tool choice the same through a thread: changing it re-sends the conversation that was cached.";
   }
   if (cause === "other" && (provider === "anthropic" || provider === "openai" || provider === "gemini")) {
     return `${UNKNOWN_CAUSE_LEAD} ${UNKNOWN_CAUSE_FIX[provider]}`;
@@ -738,14 +741,14 @@ export function unknownCauseFix(providers: ReadonlySet<Turn["provider"]>): strin
 export const BUST_CAUSE_FIX: Record<BustCause, string> = {
   modelSwitch: "Each model keeps its own cache: keep one model per thread, and start a new thread to change models.",
   modelHandoff: "Each model keeps its own provider cache. If this repeats, one option is to give the other model its own thread or session so each cache is used back to back; the transcript does not show why this one lapsed.",
-  toolSchema: "Pin MCP tool order and tool choice; avoid adding or reconnecting tools mid-session.",
+  toolSchema: "Tools come first in the cached prompt, so any change re-sends all of it. Add or disable MCP servers and tools between sessions, not mid-task.",
   systemPrompt: "Keep timestamps and volatile state out of the system prompt.",
   messageEdit: "Earlier messages were rewritten mid-thread; for Claude Code, rerun under vrel claude to see which one.",
   compaction: "The compaction request re-read the whole context uncached; start new threads before context fills.",
   cliUpgrade: "A new CLI version changes the system prompt and tools; upgrade between tasks, not mid-thread.",
   effortChange: "Changing reasoning effort or thinking settings mid-thread re-sends the context; keep one setting per thread.",
   ttl: PAUSE_FIX,
-  ttl5m: `${PAUSE_FIX} For Claude Code, promptCacheTtl "1h" keeps the cache through pauses up to an hour (a 1h cache write counts as 2x input).`,
+  ttl5m: 'For Claude Code, set promptCacheTtl to "1h" to keep the cache through pauses up to an hour (1h cache writes count as 2x input).',
   idle: `The transcript records no cache lifetime, so expiry is vrel's estimate from the gap. ${PAUSE_FIX}`,
   evicted: "Nothing vrel compares changed, so this is likely provider-side eviction. Fields vrel does not compare are not ruled out; diff the raw requests in an export if it repeats.",
   other: "The transcript doesn't record what changed. For Claude Code, rerun under vrel claude to capture the request diff.",
@@ -800,6 +803,12 @@ export const BUST_CAUSE_EVIDENCE: Record<BustCause, string> = {
 
 function shortModel(model: string): string {
   return model.length > 22 ? `${model.slice(0, 21)}…` : model;
+}
+
+/** Heading above a bust's root cause: the short label, or the kind of bust where the label is the root cause itself. */
+export function bustHeading(turn: Turn, prev?: Turn): string {
+  const label = bustLabel(turn, prev);
+  return turn.autopsy && label === turn.autopsy.rootCause ? BUST_CAUSE_TITLE[classifyBustCause(turn.autopsy)] : label;
 }
 
 /** Short human label for a bust: `Model switched a -> b`, `Cache expired after a 1h 12m gap (1h cache)`. */

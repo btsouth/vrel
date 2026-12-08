@@ -32,7 +32,7 @@ import { buildInspectReport, CliError, demoSession, loadSessionTotals, formatIns
 import type { Turn, VrelStore } from "./types.ts";
 import { createVrelUi, type SessionChoice } from "./ui/app.ts";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 const EXIT_CODES = "Exit codes: 0 success, 1 runtime failure (e.g. session not found), 2 usage error.";
 
@@ -45,7 +45,7 @@ Everyday commands:
                             and where the context went
   vrel stats [--days 7]     Tokens, cache hit rate, and tool hotspots across sessions
                             Flags: --all, --share (anonymous), --json
-  vrel demo                 Built-in demo trace (Turn 5 MCP cache bust)
+  vrel demo                 Built-in demo trace (turn 5 cache bust)
 
 For agents and scripts (no TTY needed; JSON goes to stdout, progress to stderr):
   vrel doctor --json        Diagnosis across recent sessions
@@ -96,7 +96,7 @@ const WRAPPER_HELP = (name: string, product: string): CommandHelp => ({
   examples: [`vrel ${name}`, `vrel ${name} --port 4319`, `vrel ${name} --help   (passed through to ${name})`],
   notes: [
     `Every other argument, including --help, goes to ${name} unchanged. vrel exits with ${name}'s exit code.`,
-    "Bundles are saved to ~/.vrel/sessions (or $VREL_EXPORT).",
+    "Bundles are saved to ~/.vrel/sessions (or to the file path in $VREL_EXPORT).",
     ...(name === "claude"
       ? ["Works with a Claude subscription login or an API key."]
       : ["Capture needs API-key auth. A ChatGPT or Google account login does not route through the proxy; vrel still reads those sessions from their transcripts."]),
@@ -111,7 +111,7 @@ const COMMAND_HELP: Record<string, CommandHelp> = {
     examples: ["vrel doctor", "vrel doctor --days 1 --json", "vrel doctor --all --share"],
     notes: [
       "JSON: generatedAt, days, since (window start, ISO; null for all time), findings[] (id, kind, severity, title, evidence, impact, fix, sessions), bustCauses, failures, retryLoops, contextPressureCount, contextPressure, and context. Live sessions grow, so two runs can differ; generatedAt says when this one was made. duplicateRequestsSkipped counts requests a forked or copied transcript repeats from another session in the scan (same provider message or response id); each is counted once.",
-      "Context pressure counts only sessions whose context window is known: recorded in the transcript (Codex), or for a Claude model proven by a prompt above 200k (the 1M window) or an automatic compaction at or below 200k (the 200k window) in that same session. One session never decides another's window. A Claude session that shows neither, and Gemini and Antigravity sessions (their transcripts record no window), are never counted.",
+      "Context pressure counts only sessions whose context window is known: recorded in the transcript (Codex), proven for a Claude model by a prompt above 200k (the 1M window) or an automatic compaction at or below 200k (the 200k window) in that same session, or the model's own when it has one size (1M for Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and Fable). One session never decides another's window. An Opus 4.6 or Sonnet 4.6 session that shows neither, and Gemini and Antigravity sessions (their transcripts record no window), are never counted.",
       "findings[] order (stable): severity (error, then warn), then impact.basis (resent, carried, count), then impact.tokens, then impact.count, both descending, then id. Every id is unique in a report and stable between runs on the same data; vrel inspect gives a finding in one session the same id.",
       "impact: count; tokens; basis: \"resent\" (uncached input sent again after a cache bust), \"carried\" (tokens times the later requests that carried them, mostly read from cache; not comparable with resent), or \"count\" (no token figure); sessions (every session the finding covers; sessions[] lists at most the top few: by tokens for busts and context items, by size for start-up, the latest failure of each top call for tool failures, fullest first for context pressure); cachedTokens and uncachedTokens for carried findings (estimated per request from its own cache share).",
       "Failures: errorCount failed of toolCallCount tool calls (toolErrorRate); checkErrorCount of them ran a test, build, linter or type check, decided from the command name only, and otherErrorCount the rest. failures[].calls[] (call, failures, sessions, example {sessionId, turn, error}): the tool's most repeated failing calls, at most 5, grouped by the same call identity retry loops use; call and error are redacted and clipped. retryLoops[] (id, tool, call, failures, maxStreak): one call failing at least 3 times in a row; maxStreak is its longest run.",
@@ -161,7 +161,7 @@ const COMMAND_HELP: Record<string, CommandHelp> = {
       "<path> is a transcript (.jsonl/.json) or a .vrel.json bundle. With no target it inspects the latest session, and fails with no_sessions (exit 1) when there are none. 'demo' inspects the demo trace; its report has the same keys plus session.demo: true. A wire-capture bundle keeps its most recent 200 requests; session.droppedTurns says how many earlier ones it let go (they are in no total).",
       "toolCalls: calls, failed, failureRate, checkFailures (failed tests, builds, linters and type checks, decided from the command name only), otherFailures. Each failures[] entry has check. A retry loop is one call failing at least 3 times in a row.",
       "Totals, cache busts, failures, retry loops and findings cover every turn of the session. turns[] and filesTouched cover the most recent loaded turns; the scope object says what each part covers.",
-      "context: latest, peak, window (the context window when the transcript records it or this session proves it, else null), windowSource (recorded, session, or null), fillRatio (null when window is null), and where the context went: composition[] (the latest request by source, name and path), input[] (every input token by what was being read), inputTokens, heaviest[] (turn, label, path, tokens, requests, carryTokens, carryCachedTokens, inWindow, fix), startup (tokens, split, freshStart, parts, carryTokens, carryCachedTokens), unattributedTokens, earlierTokens. A memory file whose path the transcript records has its own row with path. Each turns[] entry has growthTokens (what its prompt gained since the previous request; not newTokens) and added[] (source, name, path, tokens, measured, label), which sum to it.",
+      "context: latest, peak, window (the context window when the transcript records it, this session proves it or the model has only one size, else null), windowSource (recorded, session, model, or null), fillRatio (null when window is null), and where the context went: composition[] (the latest request by source, name and path), input[] (every input token by what was being read), inputTokens, heaviest[] (turn, label, path, tokens, requests, carryTokens, carryCachedTokens, inWindow, fix), startup (tokens, split, freshStart, parts, carryTokens, carryCachedTokens), unattributedTokens, earlierTokens. A memory file whose path the transcript records has its own row with path. Each turns[] entry has growthTokens (what its prompt gained since the previous request; not newTokens) and added[] (source, name, path, tokens, measured, label), which sum to it.",
       "heaviest[].tokens is the block's size when it entered; composition[] sums everything of that source, name and path in the latest request (every copy, after any model-switch rescale), so the two differ when a file was attached more than once, the model changed, or the item is no longer in the window (inWindow false).",
       "findings[] have the ids vrel doctor gives the same finding. scope.turns says which turns turns[] holds and scope.moreTurns how to get the rest.",
       'session.agent names the tool that wrote the transcript ("claude-code", "codex", "antigravity", "gemini-cli"; null for a bundle or the demo); session.kind is the transcript family as in vrel sessions.',
@@ -176,7 +176,7 @@ const COMMAND_HELP: Record<string, CommandHelp> = {
     examples: ["vrel handoff latest", "vrel handoff 3f2a91 > handoff.md", "vrel handoff latest --json"],
   },
   demo: {
-    purpose: "Open the TUI on a built-in demo trace (Turn 5 MCP cache bust). Needs an interactive terminal.",
+    purpose: "Open the TUI on a built-in demo trace (turn 5 cache bust). Needs an interactive terminal.",
     usage: "vrel demo",
     flags: [],
     examples: ["vrel demo", "vrel inspect demo   (headless JSON of the same trace)"],

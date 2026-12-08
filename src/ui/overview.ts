@@ -348,7 +348,7 @@ export function drawOverviewOverlay(
       const wasted = fmtTokShort(tok.wasted);
       const resent = fitText([`${wasted} tok re-sent`, `${wasted} re-sent`], w);
       text(frame, infoX, r.y + 2, truncate(resent, w), { fg: tok.wasted > 0 ? pal.coral : pal.muted, bg, bold: tok.wasted > 0 }, r);
-      const errs = fitText([`${errCount} with tool errors`, `${errCount} w/ tool err`, `✕ ${errCount} err`], w);
+      const errs = fitText([`${errCount} sessions with tool errors`, `${errCount} with tool errors`, `${errCount} w/ tool err`, `✕ ${errCount} err`], w);
       text(frame, infoX, r.y + 3, truncate(errs, w), { fg: errCount > 0 ? pal.amber : pal.muted, bg }, r);
       const hint = bustedCount > 0 ? fitText(["press [b] to isolate", "[b] isolate"], w) : fitText(["all prefixes healthy", "healthy"], w);
       text(frame, infoX, r.y + 4, truncate(hint, w), { fg: bustedCount > 0 ? pal.coral : pal.mint, bg }, r);

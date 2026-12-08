@@ -619,22 +619,23 @@ test("inspect demo: composition, input, heaviest and per-turn growth; bundles ke
   const store = createDemoStore();
   const report = buildInspectReport(demoSession(store), { turns: 6, full: false });
   const context = report.context as Record<string, unknown>;
-  assert.equal(context.window, 200_000, "context.window keeps its meaning: the model's window size");
+  assert.equal(context.window, 1_000_000, "context.window keeps its meaning: the model's window size");
   const composition = context.composition as Array<{ tokens: number }>;
   assert.equal(composition.reduce((a, s) => a + s.tokens, 0), 142_120);
   const input = context.input as Array<{ tokens: number }>;
   assert.equal(input.reduce((a, s) => a + s.tokens, 0), context.inputTokens);
   assert.equal(context.inputTokens, (report.tokens as { input: number }).input);
   const startup = context.startup as { tokens: number; parts: Array<{ source: string; name?: string; tokens: number }> };
-  assert.equal(startup.parts.filter((p) => p.source === "toolDefs" && p.name !== "built-in").reduce((a, p) => a + p.tokens, 0), 11_110);
-  assert.equal(startup.parts.find((p) => p.name === "github")!.tokens, 3_830);
+  // MCP tools are deferred in Claude Code, so the only tool definitions at start-up are the built-in ones.
+  assert.deepEqual(startup.parts.filter((p) => p.source === "toolDefs").map((p) => [p.name, p.tokens]), [["built-in", 13_870]]);
+  assert.equal(startup.tokens, startup.parts.reduce((a, p) => a + p.tokens, 0));
   for (const entry of report.turns as Array<{ growthTokens: number; added: Array<{ tokens: number }>; newTokens: number }>) {
     assert.equal(entry.added.reduce((a, b) => a + b.tokens, 0), entry.growthTokens);
   }
   const heaviest = context.heaviest as Array<{ fix: string; label?: string }>;
   assert.ok(heaviest.length >= 3 && heaviest.every((h) => h.fix.length > 0));
-  assert.ok((report.findings as Array<{ title: string }>).some((f) => /never called/.test(f.title)), "the demo keeps its unused-tools finding");
-  assert.ok((report.findings as Array<{ title: string }>).some((f) => /^Heaviest context item: attached files 28k, carried 4 requests$/.test(f.title)), "an item a tenth of the input gets a session finding");
+  assert.ok(!(report.findings as Array<{ title: string }>).some((f) => /never called/.test(f.title)), "built-in tools are never an unused-tools finding");
+  assert.ok((report.findings as Array<{ title: string }>).some((f) => /^Heaviest context item: Read output 25k, carried 4 requests$/.test(f.title)), "an item a tenth of the input gets a session finding");
 
   const dir = tempHome(t);
   const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
@@ -654,7 +655,7 @@ test("inspect demo: composition, input, heaviest and per-turn growth; bundles ke
   const older = loadBundle(file);
   assert.equal(computeSessionAnalytics(older).context, undefined, "an older bundle without blocks has no breakdown");
   const olderContext = buildInspectReport(demoSession(older), { turns: 6, full: false }).context as Record<string, unknown>;
-  assert.equal(olderContext.window, 200_000);
+  assert.equal(olderContext.window, 1_000_000);
   assert.equal(olderContext.composition, undefined);
 });
 

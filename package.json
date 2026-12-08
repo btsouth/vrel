@@ -1,6 +1,6 @@
 {
   "name": "vreldev",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The debugger for coding agent sessions: why the prompt cache broke, which command keeps failing and where the context went. Claude Code, Codex, Antigravity and Gemini CLI.",
   "license": "MIT",
   "homepage": "https://vrel.dev",

@@ -3,6 +3,7 @@ import { redactSecrets } from "../bundle.ts";
 import { growthSummary } from "../context.ts";
 import {
   bustFix,
+  bustHeading,
   bustLabel,
   classifyBustCause,
   cleanPrompt,
@@ -275,9 +276,9 @@ function buildDetail(turn: Turn, prev: Turn | undefined, width: number, pal: Vre
     const bg = pal.coralBg;
     L.line([
       { text: " ⚡ CACHE BUST ", fg: pal.amber, bold: true },
-      { text: ` ${bustLabel(turn, prev)}`, fg: pal.fgBright, bold: true },
+      { text: ` ${bustHeading(turn, prev)}`, fg: pal.fgBright, bold: true },
     ], bg);
-    L.para(`Root cause: ${a.rootCause}`, pal.fg, { indent: 3, bg, maxLines: 2 });
+    L.para(`Root cause: ${a.rootCause}`, pal.fg, { indent: 3, bg, maxLines: 3 });
     const wasted = `Re-sent: ${fmtTokens(a.wastedTokens)} tokens that had been cached`;
     const cost = unit === "usd" && a.wastedUsd >= 0.005 ? `(${fmtUsdEstimate(a.wastedUsd)})` : "";
     // Keep the estimate whole: on the same row when it fits, else on its own row.
@@ -286,7 +287,8 @@ function buildDetail(turn: Turn, prev: Turn | undefined, width: number, pal: Vre
     if (cost && !oneRow) L.para(cost, pal.coral, { indent: 3, bg, maxLines: 1 });
     // The context-aware part of a fix (a subagent's own setting) comes last, so the fix is not cut at two lines.
     L.para(`Fix: ${bustFix(a, turn.provider)}`, pal.mint, { indent: 3, bg, maxLines: 4 });
-    const changed = a.diffs.filter((d) => d.kind !== "same").slice(0, 3);
+    // An unchanged row shown for context (a tool before the first changed one) is not a change.
+    const changed = a.diffs.filter((d) => d.kind !== "same" && !(d.kind === "context" && d.leftText === d.rightText)).slice(0, 3);
     for (const d of changed) {
       const sign = d.kind === "removed" ? "- " : d.kind === "added" ? "+ " : "~ ";
       const body = d.kind === "removed" ? d.leftText : d.kind === "added" ? d.rightText : `${d.leftText} -> ${d.rightText}`;
@@ -439,7 +441,7 @@ function buildCacheDiff(store: VrelStore, turnIndex: number, width: number, pal:
   } else {
     const isBust = a.status === "bust";
     const badge = isBust
-      ? `⚡ CACHE BUST · ${bustLabel(turn, prev)}`
+      ? `⚡ CACHE BUST · ${bustHeading(turn, prev)}`
       : a.status === "hit"
         ? `✓ HEALTHY HIT · ${(a.cacheHitRatio * 100).toFixed(1)}% of the prompt reused`
         : a.status === "cold"
@@ -449,7 +451,7 @@ function buildCacheDiff(store: VrelStore, turnIndex: number, width: number, pal:
     L.line([
       { text: hasWire ? "Evidence: captured HTTP request (exact prefix diff)" : "Evidence: local transcript (tokens & timestamps; use vrel claude/codex for prefix diff)", fg: pal.faint },
     ]);
-    L.para(`${hasWire ? "Root cause" : "Inferred cause"}: ${a.rootCause}`, pal.fgBright, { maxLines: 2 });
+    L.para(`${hasWire ? "Root cause" : "Inferred cause"}: ${a.rootCause}`, pal.fgBright, { maxLines: 3 });
     L.para(isBust ? bustSummary(a, unit) : a.summary, pal.muted, { maxLines: 2 });
     if (isBust) L.para(`Fix: ${bustFix(a, turn.provider)}`, pal.mint, { maxLines: 4 });
     for (const m of a.matchedSections.filter((s) => !PHANTOM_MATCH.test(s)).slice(0, 4)) L.line([{ text: "✓ ", fg: pal.mint, bold: true }, { text: m, fg: pal.muted }]);

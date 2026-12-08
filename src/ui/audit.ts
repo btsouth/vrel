@@ -350,22 +350,35 @@ function drawDiagnosis(frame: Frame, r: Rect, a: SessionAnalytics, state: AuditS
     return kept;
   };
   type Block = { f: SessionFinding; detail: string[]; action: string[] };
-  const layoutAs = (detailLines: number): Block[] => findings.map((f) => ({
+  const layoutAs = (detailLines: number, actionLines: number): Block[] => findings.map((f) => ({
     f,
     detail: detailLines > 0 && f.detail ? wrapped(f.detail, innerW - 2, detailLines) : [],
-    action: f.action ? wrapped(f.action, innerW - 4, 3) : [],
+    action: f.action ? wrapped(f.action, innerW - 4, actionLines) : [],
   }));
   const rowsOf = (list: Block[]): number => list.reduce((n, b) => n + 1 + b.detail.length + b.action.length, 0);
   const avail = Math.max(1, limit - (r.y + 3));
-  // Fullest form that fits: two detail lines, then one, then none. The fix always stays and wraps instead of being cut.
-  let blocks = layoutAs(2);
-  if (rowsOf(blocks) > avail) blocks = layoutAs(1);
-  if (rowsOf(blocks) > avail) blocks = layoutAs(0);
-  let shown = 0;
-  for (let used = 0; shown < blocks.length; shown++) {
-    const need = rowsOf([blocks[shown]!]);
-    if (used + need > avail) break;
-    used += need;
+  const fitCount = (list: Block[]): number => {
+    let n = 0;
+    for (let used = 0; n < list.length; n++) {
+      const need = rowsOf([list[n]!]);
+      if (used + need > avail) break;
+      used += need;
+    }
+    return n;
+  };
+  // Fullest form that shows every finding: two detail lines, then one, then none, with the fix whole (up to five
+  // lines). When even that hides a finding, a fix may end in … if cutting it gets another finding onto the panel.
+  const forms: Array<[number, number]> = [[2, 5], [1, 5], [0, 5], [2, 3], [1, 3], [0, 4], [0, 3]];
+  let blocks = layoutAs(2, 5);
+  let shown = fitCount(blocks);
+  for (const [detailLines, actionLines] of forms) {
+    if (shown >= findings.length) break;
+    const candidate = layoutAs(detailLines, actionLines);
+    const n = fitCount(candidate);
+    if (n > shown) {
+      blocks = candidate;
+      shown = n;
+    }
   }
 
   const count = shown < findings.length ? `${shown} of ${findings.length}` : "";

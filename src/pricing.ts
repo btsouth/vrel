@@ -162,7 +162,9 @@ export function estimateCacheSavingsUsd(model: string, tokens: BillableTokens, a
 /** The model name a turn gets when its transcript names none (UNKNOWN_MODEL in cache-diff.ts). */
 export const UNKNOWN_MODEL_NAME = "Unknown model";
 
-/** Claude models come in a 200k and a 1M context window, and nothing Claude Code writes says which one a session has. */
+/** A Claude session has a 200k or a 1M context window, and nothing Claude Code writes says which one. Current models
+ * (Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5, Fable) run with 1M by default; Opus 4.6 and Sonnet 4.6 need the
+ * [1m] variant, and CLAUDE_CODE_DISABLE_1M_CONTEXT or a gateway can hold any model at 200k. */
 export const CLAUDE_BASE_WINDOW = 200_000;
 export const CLAUDE_LARGE_WINDOW = 1_000_000;
 
@@ -174,10 +176,31 @@ export interface WindowEvidence {
   autoCompactAt: number;
 }
 
-/** How a context window is known: recorded in the transcript, or shown by this session's own requests. Not known is
- * window 0. One session never decides another's window: the model id does not say which window an account has, so two
- * sessions on the same model can have different ones. */
-export type WindowSource = "recorded" | "session";
+/** How a context window is known: recorded in the transcript, shown by this session's own requests, or the model's
+ * own default where it has only one (claudeDefaultWindow). Not known is window 0. One session never decides another's
+ * window: for the models that come in two sizes the id does not say which one an account has, so two sessions on the
+ * same model can have different ones. */
+export type WindowSource = "recorded" | "session" | "model";
+
+/**
+ * The window a Claude model has by default, 0 when the model id does not decide it. Fable and Mythos, Opus 4.7 and
+ * later, Sonnet 5 and later and Haiku 5.5 run with 1M by default, with no [1m] variant to select
+ * (code.claude.com/docs/en/model-config). Opus 4.6 and Sonnet 4.6 are 200k or 1M depending on the variant, which no
+ * transcript records, so they stay unknown. A session held at 200k (CLAUDE_CODE_DISABLE_1M_CONTEXT, or a gateway)
+ * shows it by compacting at or below 200k, and that evidence is used before this default.
+ */
+export function claudeDefaultWindow(model: string): number {
+  const m = /^claude-(fable|mythos|opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2}))?(?![0-9])/.exec(model.toLowerCase().replace(/^models\//, ""));
+  if (!m) return 0;
+  const family = m[1]!;
+  const major = Number(m[2]);
+  const minor = Number(m[3] ?? 0);
+  const atLeast = (maj: number, min: number): boolean => major > maj || (major === maj && minor >= min);
+  if (family === "fable" || family === "mythos") return CLAUDE_LARGE_WINDOW;
+  if (family === "opus") return atLeast(4, 7) ? CLAUDE_LARGE_WINDOW : 0;
+  if (family === "sonnet") return atLeast(5, 0) ? CLAUDE_LARGE_WINDOW : 0;
+  return atLeast(5, 5) ? CLAUDE_LARGE_WINDOW : 0;
+}
 
 export function isClaudeModel(model: string): boolean {
   return model.toLowerCase().replace(/^models\//, "").startsWith("claude-");
@@ -186,8 +209,8 @@ export function isClaudeModel(model: string): boolean {
 /**
  * A Claude model's window from evidence, 0 when the evidence does not decide it. A prompt above 200k proves the 1M
  * window; Claude Code compacting on its own at or below 200k shows the 200k one (with the 1M window it compacts near
- * 1M). On the machine this was written on, every automatic compaction fired above 300k and none at or below 200k, so
- * only the first rule has been seen in real transcripts. Other models' windows come only from the transcript's own
+ * 400k by default, or wherever /autocompact is set). On the machine this was written on, every automatic compaction
+ * fired above 300k and none at or below 200k, so only the first rule has been seen in real transcripts. Other models' windows come only from the transcript's own
  * record (Codex writes model_context_window); Gemini CLI and Antigravity write none, so theirs are unknown.
  */
 export function claudeWindowFrom(evidence: WindowEvidence | undefined): number {

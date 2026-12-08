@@ -7,6 +7,7 @@ import { createTestApp } from "tui";
 import { buildInspectReport, formatInspectText, resolveSession } from "../src/inspect.ts";
 import { collectDoctorReport, collectFleetRows, type FleetSessionRow } from "../src/stats.ts";
 import { createDemoStore } from "../src/demo-data.ts";
+import { claudeDefaultWindow } from "../src/pricing.ts";
 import { createVrelUi } from "../src/ui/app.ts";
 
 // Context windows are decided by evidence only (B1): a Claude prompt above 200k proves the 1M window, an automatic
@@ -14,7 +15,10 @@ import { createVrelUi } from "../src/ui/app.ts";
 
 const BASE_MS = Date.now() - 3_600_000;
 const NOW_SEC = Math.floor(Date.now() / 1000);
-const MODEL = "claude-opus-5-5";
+// A model that comes in two window sizes (200k, or 1M as the [1m] variant), which no transcript records: the cases
+// below are about what a session's own requests prove. CURRENT is a model with one window, 1M.
+const MODEL = "claude-sonnet-4-6";
+const CURRENT = "claude-opus-5-5";
 
 function tempHome(t: TestContext): string {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "vrel-window-")));
@@ -150,6 +154,41 @@ test("B1: a session's own automatic compaction shows the 200k window; a manual o
   ]);
   assert.equal(collectDoctorReport(opts(manual)).contextPressureCount, 0, "the user chose when to compact");
   assert.equal(inspectContext(manual, AT_190K).window, null);
+});
+
+test("a current Claude model has its 1M window by default, and the session's own evidence still comes first", (t) => {
+  const home = tempHome(t);
+  session(home, AT_190K, [user(0), asst("w1", 100, 0, 150_000, CURRENT), user(200), asst("w2", 300, 150_000, 40_000, CURRENT)]);
+  const context = inspectContext(home, AT_190K);
+  assert.equal(context.window, 1_000_000);
+  assert.equal(context.windowSource, "model");
+  assert.equal(context.fillRatio, 0.19);
+  assert.equal(collectDoctorReport(opts(home)).contextPressureCount, 0, "190k of 1M is not nearly full");
+  const text = formatInspectText(buildInspectReport(resolveSession(AT_190K.slice(0, 8), opts(home)), { turns: 0, full: false }));
+  assert.equal(text.split("\n").find((l) => l.startsWith("Context:")), "Context: 190k of 1.0M (19% full)");
+
+  // Held at 200k (CLAUDE_CODE_DISABLE_1M_CONTEXT, or a gateway): the session compacts at or below 200k, and that wins.
+  const held = tempHome(t);
+  session(held, AT_190K, [
+    user(0), asst("w1", 100, 0, 150_000, CURRENT),
+    { type: "system", subtype: "compact_boundary", timestamp: at(150), compactMetadata: { trigger: "auto", preTokens: 170_000 } },
+    user(200), asst("w2", 300, 0, 190_000, CURRENT),
+  ]);
+  const heldContext = inspectContext(held, AT_190K);
+  assert.equal(heldContext.window, 200_000);
+  assert.equal(heldContext.windowSource, "session");
+  assert.equal(collectDoctorReport(opts(held)).contextPressureCount, 1);
+});
+
+test("the default window is only for models that have one size", () => {
+  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4.8", "claude-sonnet-5", "claude-sonnet-5-5",
+    "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5-20261001", "models/claude-sonnet-5-5"]) {
+    assert.equal(claudeDefaultWindow(model), 1_000_000, model);
+  }
+  for (const model of ["claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-5-20251101", "claude-opus-4-1", "claude-opus-4-20250514",
+    "claude-sonnet-4-5-20250929", "claude-sonnet-4", "claude-haiku-4-5", "claude-3-7-sonnet-20250219", "gpt-6.2-sol", "gemini-4-neon", ""]) {
+    assert.equal(claudeDefaultWindow(model), 0, model);
+  }
 });
 
 test("B1: pressure starts at exactly 75% of a known window, not above it", (t) => {

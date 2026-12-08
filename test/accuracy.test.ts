@@ -289,18 +289,23 @@ test("a compaction while the other model ran resets the returning model's baseli
 });
 
 test("pause fix text fits a waiting agent, and only a subagent's 5m cache gets the subagent setting", () => {
-  for (const cause of ["ttl", "ttl5m", "idle"] as const) {
+  for (const cause of ["ttl", "idle"] as const) {
     assert.match(BUST_CAUSE_FIX[cause], /re-sent once/);
     assert.match(BUST_CAUSE_FIX[cause], /compacting or continuing from a handoff/);
     assert.doesNotMatch(BUST_CAUSE_FIX[cause], /new thread for unrelated work|subagentPromptCacheTtl/);
   }
+  // A known 5m cache gets the one setting that keeps it through a pause, and nothing else.
+  const main5m = 'For Claude Code, set promptCacheTtl to "1h" to keep the cache through pauses up to an hour (1h cache writes count as 2x input).';
+  const sub5m = 'For Claude Code subagents, set subagentPromptCacheTtl to "1h" to keep the cache through pauses up to an hour (1h cache writes count as 2x input).';
+  assert.equal(BUST_CAUSE_FIX.ttl5m, main5m);
+  assert.doesNotMatch(BUST_CAUSE_FIX.ttl5m, /new thread for unrelated work|subagentPromptCacheTtl|re-sent once/);
   const [previous, current] = pair(0, 7 * MINUTE);
   const main = analyzeCacheAutopsy(previous, current, 0, 0, { cacheTtlMs: 5 * MINUTE, resumedBy: "agent" });
   assert.match(main.rootCause, /the agent was waiting/);
-  assert.doesNotMatch(bustFix(main), /subagentPromptCacheTtl/);
+  assert.equal(bustFix(main), main5m);
   const sub = analyzeCacheAutopsy(previous, current, 0, 0, { cacheTtlMs: 5 * MINUTE, subagent: true, resumedBy: "user" });
   assert.match(sub.rootCause, /a user prompt started this turn/);
-  assert.match(bustFix(sub), /subagentPromptCacheTtl/);
+  assert.equal(bustFix(sub), sub5m);
 });
 
 test("expected exits: SIGPIPE behind a pipe, and exit 1 from a probe with no error text", () => {

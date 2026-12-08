@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { createTestApp } from "tui";
 import { createAgent } from "tui/agent";
 import { AGENT_NAVIGATION_KEYS, agentAllows } from "../src/agent-policy.ts";
+import { attachAutopsies } from "../src/cache-diff.ts";
 import { createDemoStore } from "../src/demo-data.ts";
-import { buildHandoff, fmtTokens } from "../src/insight.ts";
+import { BUST_CAUSE_FIX, buildHandoff, fmtTokens } from "../src/insight.ts";
 import { computeSessionAnalytics, countDiscovered, pickFleetSessions, type FleetSessionRow } from "../src/stats.ts";
 import type { SessionAgent } from "../src/sessions.ts";
 import { fmtTokShort } from "../src/ui/units.ts";
@@ -113,7 +114,7 @@ test("demo without a fleet has two tabs, starts on Session, and switches inspect
   assert.match(s, /2 Audit/);
   assert.doesNotMatch(s, /3 Audit|Fleet/);
   assert.match(s, /TURNS 6/);
-  assert.match(s, /TURN 5 · 5\.2s · \+118k new · 11% cached/);
+  assert.match(s, /TURN 5 · 55\.4s · \+133k new · 0% cached/);
   assert.match(s, /d Detail/);
   assert.match(s, /⚡ CACHE BUST/);
   assert.doesNotMatch(s, /output tokens/);
@@ -124,7 +125,9 @@ test("demo without a fleet has two tabs, starts on Session, and switches inspect
   app.press("p");
   assert.equal(ui.getInspectorMode(), "diff");
   assert.match(screen(), /PREFIX DIFF/);
-  assert.match(screen(), /mcp__github__list_checks/);
+  assert.match(screen(), /PREFIX DIFF · TURN 4 VS TURN 5/);
+  assert.match(screen(), /cache-ttl +117,174 tokens cached +│ +0 read from cache/);
+  assert.match(screen(), /✓ all 12 tool schemas \(13,870 tok\) matched/);
   app.press("m");
   assert.equal(ui.getInspectorMode(), "wire");
   app.press("d");
@@ -257,8 +260,11 @@ test("session switcher scrolls past the viewport and huge turns render cleanly",
   app.press("enter");
   assert.equal(ui.getSelectedTurnIndex(), 4);
   app.press("d");
-  app.press("pagedown");
+  // With one failure above it, the bust section starts on the Detail's first page.
   assert.match(screenOf(app), /Re-sent: 1\.3M tokens that had been cached/);
+  assert.doesNotMatch(screenOf(app), /\bNaN\b|\bInfinity\b/);
+  app.press("pagedown");
+  assert.match(screenOf(app), /DETAIL · \d+\/\d+/);
   assert.doesNotMatch(screenOf(app), /\bNaN\b|\bInfinity\b/);
 });
 
@@ -795,12 +801,12 @@ test("tokens are the default unit and $ toggles every tab's slots both ways", ()
   app.press("enter");
   assert.equal(ui.getTab(), "session");
   assert.match(s(), /⚡ 1 bust · \d+k tok\s+\[Ctrl\+K\]/);
-  assert.match(s(), /5\.2s \+118k /);
-  assert.match(s(), /TURN 5 · 5\.2s · \+118k new · 11% cached/);
+  assert.match(s(), /55\.4s \+133k /);
+  assert.match(s(), /TURN 5 · 55\.4s · \+133k new · 0% cached/);
   app.press("$");
   assert.match(s(), /⚡ 1 bust · \$\d+\.\d\d\s+\[Ctrl\+K\]/);
-  assert.match(s(), /5\.2s\s+\$\d+\.\d\d /);
-  assert.match(s(), /TURN 5 · 5\.2s · \$\d+\.\d\d/);
+  assert.match(s(), /55\.4s\s+\$\d+\.\d\d /);
+  assert.match(s(), /TURN 5 · 55\.4s · \$\d+\.\d\d/);
   assert.match(s(), /tokens that had been cached\s+\(\+\$\d+\.\d\d est\. API\)\s/);
   app.press("$");
   assert.match(s(), /Re-sent: [\d.]+k tokens that had been cached/);
@@ -812,7 +818,7 @@ test("tokens are the default unit and $ toggles every tab's slots both ways", ()
   assert.match(s(), /CACHE HIT/);
   assert.match(s(), /re-sent by busts/);
   assert.match(s(), /WHERE THE CONTEXT WENT/);
-  assert.match(s(), /\(103k tok re-sent\)/);
+  assert.match(s(), /⚡ 5m cache expired after a pause \(117k tok re-sent\)/);
   app.press("$");
   assert.match(s(), /NET CACHE SAVED/);
   app.press("$");
@@ -836,7 +842,7 @@ test("VREL_USD=1 starts in dollars", () => {
     const ui = createVrelUi({ store: createDemoStore() });
     assert.equal(ui.getUnit(), "usd");
     const app = createTestApp({ ...ui.options, columns: 122, rows: 33 });
-    assert.match(screenOf(app), /TURN 5 · 5\.2s · \$\d+\.\d\d/);
+    assert.match(screenOf(app), /TURN 5 · 55\.4s · \$\d+\.\d\d/);
     process.env.VREL_USD = "0";
     assert.equal(createVrelUi({ store: createDemoStore() }).getUnit(), "tokens");
   } finally {
@@ -848,11 +854,11 @@ test("VREL_USD=1 starts in dollars", () => {
 test("+N new-token column warns on a bust turn and stays muted otherwise", () => {
   const ui = createVrelUi({ store: createDemoStore() });
   const app = createTestApp({ ...ui.options, columns: 122, rows: 33 });
-  const bust = app.find("5.2s +118k");
-  const normal = app.find("2.1s +4.6k");
+  const bust = app.find("55.4s +133k");
+  const normal = app.find("37.3s  +34k");
   assert.ok(bust && normal);
-  const bustCell = app.cell(bust.x + 5, bust.y);
-  const normalCell = app.cell(normal.x + 5, normal.y);
+  const bustCell = app.cell(bust.x + 6, bust.y);
+  const normalCell = app.cell(normal.x + 7, normal.y);
   assert.equal(bustCell.text, "+");
   assert.equal(normalCell.text, "+");
   assert.deepEqual(bustCell.fg, OBSIDIAN.amber);
@@ -993,9 +999,9 @@ test("Audit shows where the context went at 100x30 and 140x40, and HEAVIEST jump
     assert.ok(at > 0, `panel heading at ${columns}x${rows}`);
     const panel = lines.slice(at, at + 8).map((l) => l.slice(0, Math.floor(columns / 2))).join("\n");
     assert.match(panel, /142k now/);
-    assert.match(panel, /■ (Tool output|tool output|output) 42%/);
+    assert.match(panel, /■ (Tool output|tool output|output) 61%/);
     assert.match(panel, /HEAVIEST/);
-    assert.match(panel, /T3 +■ attached f.* 28k ×\s+4 =\s+112k/);
+    assert.match(panel, /T3 +■ Read output +25k ×\s+4 =\s+98k/);
     assert.doesNotMatch(panel, /TOOL HOTSPOTS|\$\d/);
     if (columns >= 140) assert.match(panel, /split est\./);
 
@@ -1004,7 +1010,7 @@ test("Audit shows where the context went at 100x30 and 140x40, and HEAVIEST jump
     app.press("down");
     app.press("enter");
     assert.equal(ui.getTab(), "session");
-    assert.equal(store.turns[ui.getSelectedTurnIndex()]!.index, 4, "the second heaviest item entered on T4");
+    assert.equal(store.turns[ui.getSelectedTurnIndex()]!.index, 2, "the second heaviest item (src/checkout.ts) entered on T2");
 
     app.press("2");
     const row = app.find("T3   ■");
@@ -1050,7 +1056,7 @@ test("a partial load is merged with the whole-session pass, and a missing pass i
   const app = createTestApp({ ...ui.options, columns: 140, rows: 40 });
   let s = screenOf(app);
   assert.match(s, /142k now/, "the window's composition counts the turns before the loaded ones");
-  assert.match(s, /T3 +■ attached files/, "an item from before the loaded turns keeps its whole-session number");
+  assert.match(s, /T3 +■ Read output/, "an item from before the loaded turns keeps its whole-session number");
   assert.equal(passes, 1);
   app.press("h");
   app.press("enter");
@@ -1074,9 +1080,9 @@ test("Session shows how the context grew on the turn, apart from the new tokens"
     const ui = createVrelUi({ store: createDemoStore() });
     const app = createTestApp({ ...ui.options, columns, rows });
     const s = screenOf(app);
-    assert.match(s, /TURN 5 · 5\.2s · \+118k new/);
+    assert.match(s, /TURN 5 · 55\.4s · \+133k new/);
     const line = s.split("\n").find((l) => l.includes("CONTEXT +")) ?? "";
-    assert.match(line, /CONTEXT \+15k  edited files 13k · thinking 1\.3k/, `${columns}x${rows}`);
+    assert.match(line, columns >= 122 ? /CONTEXT \+15k  attached files 9\.0k · edited files 4\.1k/ : /CONTEXT \+15k  attached files 9\.0k/, `${columns}x${rows}`);
     assert.doesNotMatch(line, /\bnew\b/);
   }
 });
@@ -1085,8 +1091,8 @@ test("Diagnosis wraps fix lines instead of cutting them, and no footer is cut at
   const ui = createVrelUi({ store: createDemoStore(), initialTab: "audit" });
   const app = createTestApp({ ...ui.options, columns: 122, rows: 33 });
   const s = screenOf(app).replace(/▀/g, " ");
-  assert.match(s, /→ Pin MCP tool order and tool choice; avoid adding\s.*\n.*or reconnecting tools mid-session\. · \[b\] inspect/);
-  assert.match(s, /DIAGNOSIS & WHAT TO DO · 3 of 4/);
+  assert.match(s, /→ For Claude Code, set promptCacheTtl to "1h" to\s.*\n.*keep the cache through pauses up to an hour \(1h\s.*\n.*cache writes count as 2x input\)\. · \[b\] inspect/);
+  assert.match(s, /DIAGNOSIS & WHAT TO DO · 2 of 3/);
 
   for (const [columns, rows] of [[100, 30], [122, 33]] as const) {
     const ui2 = createVrelUi({ store: createDemoStore(), initialTab: "overview", fleet: unitFleet, onSelectSession: () => createDemoStore() });
@@ -1170,9 +1176,11 @@ test("a window read from the end of a large file keeps the Session's turn number
   const ui = createVrelUi({ store, initialTab: "audit", contextHistory: () => full.turns });
   const app = createTestApp({ ...ui.options, columns: 140, rows: 40 });
   const s = screenOf(app);
-  assert.match(s, /early +■ attached files +28k/, "an item from before the window has no Session number");
-  assert.match(s, /T1 +■ run_shell output +32k/, "T4 of the whole session is T1 here");
+  assert.match(s, /early +■ Read output +25k/, "an item from before the window has no Session number");
+  assert.match(s, /early +■ Read output +12k/);
+  assert.match(s, /T1 +■ Read output +16k/, "T4 of the whole session is T1 here");
   app.press("h");
+  app.press("down");
   app.press("down");
   app.press("enter");
   assert.equal(ui.getTab(), "session");
@@ -1187,7 +1195,7 @@ test("context details: empty groups stay out of the legend, the jump says where 
   assert.doesNotMatch(legend, /Compaction|compact|Not attributed|other 0%/);
   app.press("h");
   app.press("enter");
-  assert.match(screenOf(app), /T3 · src\/checkout\.ts/);
+  assert.match(screenOf(app), /T3 · src\/billing\/rollup\.ts/);
 
   // A turn whose prompt did not grow says so instead of listing parts.
   const flat = createDemoStore();
@@ -1196,14 +1204,14 @@ test("context details: empty groups stay out of the legend, the jump says where 
   const flatApp = createTestApp({ ...createVrelUi({ store: flat }).options, columns: 122, rows: 33 });
   assert.match(screenOf(flatApp), /CONTEXT \+0  nothing added since the previous request/);
   const split = createTestApp({ ...createVrelUi({ store: createDemoStore() }).options, columns: 122, rows: 33 });
-  assert.match(screenOf(split), /CONTEXT \+15k .*split estimated/);
+  assert.match(screenOf(split), /CONTEXT \+15k  attached files 9\.0k · edited files 4\.1k.*est\./, "the split is marked as an estimate");
 
   // History whose turn ids match but whose requests differ is not merged.
   const full = createDemoStore();
   const other = full.turns.map((x) => ({ ...x, timestamp: "2020-01-01T00:00:00.000Z" }));
   const ui2 = createVrelUi({ store: { ...full, turns: full.turns.slice(3), truncatedTurns: 3 }, initialTab: "audit", contextHistory: () => other });
   const s2 = screenOf(createTestApp({ ...ui2.options, columns: 140, rows: 40 }));
-  assert.doesNotMatch(s2, /T3 +■ attached files/);
+  assert.doesNotMatch(s2, /T3 +■ Read output/);
 });
 
 test("the Session inspector and Audit diagnosis give a bust the same context-aware fix as inspect and doctor", () => {
@@ -1212,10 +1220,12 @@ test("the Session inspector and Audit diagnosis give a bust the same context-awa
   turn.autopsy = { ...turn.autopsy!, cause: "ttl5m", rootCause: "Cache expired after 7m idle (5m subagent cache)" };
   const ui = createVrelUi({ store, initialTurnIndex: 4 });
   const app = createTestApp({ ...ui.options, columns: 140, rows: 50 });
-  const s = screenOf(app).replace(/\s+/g, " ");
-  assert.match(s, /Fix: After a pause longer than the cache lifetime/);
-  assert.match(s, /subagentPromptCache/, "a subagent's 5-minute bust names the subagent setting");
-  assert.doesNotMatch(s, /For Claude Code, promptCacheTtl/);
+  const raw = screenOf(app).replace(/▀/g, " ");
+  assert.match(raw, /⚡ CACHE BUST  5m cache expired after a pause/, "the heading names the kind of bust");
+  assert.match(raw, /Root cause: Cache expired after 7m idle \(5m subagent cache\)/);
+  const s = raw.replace(/\s+/g, " ");
+  assert.match(s, /Fix: For Claude Code subagents, set subagentPromptCacheTtl to "1h" to keep the cache through pauses up to an hour \(1h cache writes count as 2x input\)\./, "a subagent's 5-minute bust names the subagent setting");
+  assert.doesNotMatch(s, /For Claude Code, set promptCacheTtl/);
   const analytics = computeSessionAnalytics(store);
   const cause = analytics.bustCauses.find((c) => c.cause === "ttl5m")!;
   assert.match(cause.fix, /subagentPromptCacheTtl/, "Audit's diagnosis takes the same text");
@@ -1223,7 +1233,87 @@ test("the Session inspector and Audit diagnosis give a bust the same context-awa
   const mixed = createDemoStore();
   mixed.turns[4]!.autopsy = { ...mixed.turns[4]!.autopsy!, cause: "ttl5m", rootCause: "Cache expired after 7m idle (5m subagent cache)" };
   mixed.turns[5]!.autopsy = { ...mixed.turns[4]!.autopsy!, rootCause: "Cache expired after 9m idle (5m cache)" };
-  assert.doesNotMatch(computeSessionAnalytics(mixed).bustCauses.find((c) => c.cause === "ttl5m")!.fix, /subagentPromptCacheTtl/);
+  assert.equal(computeSessionAnalytics(mixed).bustCauses.find((c) => c.cause === "ttl5m")!.fix, BUST_CAUSE_FIX.ttl5m);
+  assert.doesNotMatch(BUST_CAUSE_FIX.ttl5m, /subagentPromptCacheTtl/);
+});
+
+test("app spans under a tool call (OTel http, db, cache) count as calls, their failures as errors, and draw in the waterfall", () => {
+  // The demo has only the agent's own calls; add the traced app spans a real capture gets under the curl and the failing test.
+  const store = createDemoStore();
+  const t3 = store.turns[2]!;
+  const t5 = store.turns[4]!;
+  const curl = t3.spans.find((sp) => sp.name === "Bash")!;
+  const npmTest = t5.spans.find((sp) => sp.name === "Bash" && sp.status === "error")!;
+  t3.spans.push(
+    { id: "s3-http", parentId: curl.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "ok", startMs: curl.startMs + 130, durationMs: 412, detail: "200 OK · trace 8f31c902a1", attributes: [{ key: "http.status_code", value: "200" }] },
+    { id: "s3-db", parentId: "s3-http", name: "db.SELECT invoices rollup", service: "otel:postgres", kind: "db", status: "warn", startMs: curl.startMs + 166, durationMs: 361, hot: true, detail: "361ms inside checkout tx", attributes: [{ key: "db.rows", value: "412890" }] },
+  );
+  t5.spans.push(
+    { id: "s5-http", parentId: npmTest.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "error", startMs: npmTest.startMs + 900, durationMs: 1080, hot: true, detail: "500 deadlock detected", attributes: [{ key: "http.status_code", value: "500" }] },
+    { id: "s5-cache", parentId: "s5-http", name: "redis.GET idempotency:chk_9921", service: "otel:redis", kind: "cache", status: "ok", startMs: npmTest.startMs + 920, durationMs: 18, detail: "MISS", attributes: [{ key: "cache.hit", value: "false" }] },
+    { id: "s5-db", parentId: "s5-http", name: "db.LOCK invoices", service: "otel:postgres", kind: "db", status: "error", startMs: npmTest.startMs + 948, durationMs: 992, hot: true, detail: "ERROR 40P01: deadlock detected", attributes: [{ key: "sqlstate", value: "40P01" }] },
+  );
+
+  const a = computeSessionAnalytics(store);
+  assert.equal(a.toolCallCount, 13 + 5, "the agent's 13 calls and the 5 app spans");
+  assert.equal(a.errorCount, 3);
+  assert.equal(a.checkErrorCount, 1, "only the npm test is a check");
+  assert.deepEqual(a.errorSamples.map((e) => [e.toolName, e.check, e.turnNumber]), [
+    ["Bash", true, 5], ["POST /api/v2/checkout", false, 5], ["db.LOCK invoices", false, 5],
+  ]);
+  assert.equal(a.findings[0]!.title, "3 tool errors (3 distinct calls)");
+
+  const ui = createVrelUi({ store, initialTurnIndex: 4 });
+  const app = createTestApp({ ...ui.options, columns: 140, rows: 50 });
+  const raw = screenOf(app).replace(/▀/g, " ");
+  assert.match(raw, /✕ 3 err · ⚡ 1 bust/);
+  assert.match(raw, /HTTP POST \/api\/v2\/che… +[·▏▎▍▌▋▊▉█]+ +1\.1s/);
+  assert.match(raw, /DB {3}db\.LOCK invoices +[·▏▎▍▌▋▊▉█]+ +992ms/);
+  assert.match(raw, /\+3 more spans · all listed in Detail below/);
+  assert.match(raw, /✕ FAILED  POST \/api\/v2\/checkout  500 deadlock detected/);
+  assert.match(raw, /✕ FAILED  db\.LOCK invoices  ERROR 40P01: deadlock detected/);
+  assert.match(raw, /TOOL CALLS \(6\)/);
+
+  app.press("2");
+  const audit = screenOf(app).replace(/▀/g, " ");
+  assert.match(audit, /e ✕ Err 3/);
+  assert.match(audit, /T Tools 18/);
+  assert.match(audit, /✕ 3 tool errors \(3 distinct calls\)/);
+});
+
+test("a tool schema bust: the Session panel lists what changed, not the unchanged tool shown beside it", () => {
+  // The demo's bust is a cache expiry; take its timing away and change one built-in tool's schema on turn 5 instead.
+  const store = createDemoStore();
+  for (const turn of store.turns) turn.startedAtMs = undefined;
+  const bust = store.turns[4]!;
+  bust.toolSchemas = bust.toolSchemas.map((tool, i) => (i === 3 ? { ...tool, hash: "e77d02" } : tool));
+  attachAutopsies(store.turns);
+  assert.equal(bust.autopsy?.cause, "toolSchema");
+  assert.equal(bust.autopsy?.rootCause, "Tool schema 'Edit' (builtin) changed hash at index 3");
+  assert.deepEqual(bust.autopsy?.diffs.find((d) => d.kind === "context"), {
+    kind: "context", section: "tools[2]", leftText: "Bash (builtin) #c910a2", rightText: "Bash (builtin) #c910a2",
+  }, "the autopsy keeps the unchanged tool before the change for the full diff");
+
+  const ui = createVrelUi({ store, initialTurnIndex: 4 });
+  const app = createTestApp({ ...ui.options, columns: 140, rows: 50 });
+  const raw = screenOf(app).replace(/▀/g, " ");
+  assert.match(raw, /⚡ CACHE BUST  Tool schema changed/);
+  assert.match(raw, /Root cause: Tool schema 'Edit' \(builtin\) changed hash at index 3/);
+  assert.match(raw.replace(/\s+/g, " "), /Fix: Tools come first in the cached prompt, so any change re-sends all of it\. Add or disable MCP servers and tools between sessions, not mid-task\./);
+  const rows = raw.split("\n").map((l) => l.trim()).filter((l) => /^[-+~] /.test(l));
+  assert.equal(rows.length, 3, rows.join("\n"));
+  assert.match(rows[0]!, /^- Edit \(builtin\) #b82e10 · /);
+  assert.match(rows[1]!, /^\+ Edit \(builtin\) #e77d02 · /);
+  assert.equal(rows[2], "~ 117,174 tokens cached -> 0 read from cache");
+  assert.doesNotMatch(raw, /Bash \(builtin\) #c910a2 -> Bash/, "an unchanged tool is not a change");
+
+  // The full cache diff still shows it, as context around the changed tool.
+  app.press("p");
+  const diff = screenOf(app).replace(/▀/g, " ");
+  assert.match(diff, /⚡ CACHE BUST · Tool schema changed/);
+  assert.match(diff, /✓ first 3 tool schemas matched/);
+  assert.match(diff, /tools\[2\] +Bash \(builtin\) #c910a2 +│ +Bash \(builtin\) #c910a2/);
+  assert.match(diff, /tools\[3\] +- Edit \(builtin\) #b82e10 +│ \+ Edit \(builtin\) #e77d02/);
 });
 
 test("a session whose model was never named shows its context size without a made-up window", () => {
@@ -1240,10 +1330,10 @@ test("a session whose model was never named shows its context size without a mad
     assert.doesNotMatch(session, /ctx \d+%/);
     const known = screenOf(createTestApp({ ...createVrelUi({ store: createDemoStore(), initialTab: "audit" }).options, columns, rows })).replace(/▀/g, " ");
     assert.match(known, /\d+k headroom/);
-    assert.match(known.split("\n")[4]!, /%\s+103k re-sent.*%\s/, "the fill percent sign is drawn when the window is known");
+    assert.match(known.split("\n")[4]!, /%\s+117k re-sent.*%\s/, "the fill percent sign is drawn when the window is known");
   }
   assert.match(buildHandoff(store, computeSessionAnalytics(store)), /- Context [\d.]+k, window size unknown, cache hit \d+%/);
-  assert.match(buildHandoff(createDemoStore(), computeSessionAnalytics(createDemoStore())), /- Context \d+% full \([\d.]+k of 200k\), cache hit/);
+  assert.match(buildHandoff(createDemoStore(), computeSessionAnalytics(createDemoStore())), /- Context 14% full \(142k of 1\.0M\), cache hit/);
 });
 
 test("bundles and the demo are counted apart from the tools in what discovery found", () => {

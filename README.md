@@ -68,10 +68,9 @@ no runtime to install:
 curl -fsSL https://vrel.dev/install.sh | sh
 ```
 
-No sessions on this machine yet? `vrel demo` opens a built-in trace where an MCP server
-reorders its tools on turn 5 and 103k cached tokens are sent again. The demo is a wire
-capture, which is why it can show the exact lines that changed. See
-[What it reads](#what-it-reads).
+No sessions on this machine yet? `vrel demo` opens a built-in trace of a Claude Code session
+where turn 5 comes seven minutes after turn 4. The cache lasts five, so 117k cached tokens
+are sent again. See [What it reads](#what-it-reads).
 
 ## For agents
 
@@ -184,11 +183,16 @@ vrel separates what it measured from what it estimated, and says which in the ou
   to within about 15%. Claude Code records its system prompt, tool list and injected files,
   so its start-up context is split from that text. Codex, Antigravity and Gemini CLI get
   one number.
-- **The context window** is reported only when the transcript records it (Codex does) or the
-  session's own requests show it: a Claude prompt above 200k means the 1M window, and an
-  automatic compaction at or below 200k means the 200k one. One session never decides
-  another's window. Otherwise vrel shows the token count and no percentage, and raises no
-  "nearly full" finding.
+- **The context window** comes from the transcript when it records one (Codex does), then
+  from the session's own requests: a Claude prompt above 200k means the 1M window, and an
+  automatic compaction at or below 200k means the 200k one. Current Claude models (Opus 4.7
+  and later, Sonnet 5 and later, Haiku 5.5, Fable) have one window, 1M, so vrel uses it when
+  the session shows nothing else. One session never decides another's window. Where none of
+  this applies (Opus 4.6 and Sonnet 4.6 come in two sizes, Gemini CLI and Antigravity record
+  none), vrel shows the token count and no percentage, and raises no "nearly full" finding.
+  Claude Code compacts near 400k by default, well before a 1M window fills. A session held
+  to 200k (`CLAUDE_CODE_DISABLE_1M_CONTEXT`, or a gateway) is shown against 1M until its
+  first compaction shows the smaller window.
 - **Tool failures** are counted against the number of tool calls. Failed tests, builds and
   linters are counted apart from other failures, by command name, because a failing test is
   feedback and not waste.
@@ -233,7 +237,7 @@ output, why the cache broke, and the prompt, thinking, tool calls and reply.
 window is made of, the heaviest items in it, and a searchable stream of every tool call,
 error and bust.
 
-![Cache Diff: the reordered tool schema that broke the cache](media/hero-cache-diff.png)
+![Cache Diff: the seven minute gap that outlived a five minute cache](media/hero-cache-diff.png)
 
 | Key | Action |
 | --- | --- |

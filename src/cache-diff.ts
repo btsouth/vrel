@@ -440,8 +440,8 @@ export function analyzeCacheAutopsy(
     diffs.push({
       kind: "context",
       section: timed ? "cache-ttl" : "cache-drop",
-      leftText: `Previous hit: ${formatInt(previousHit)} cached tokens`,
-      rightText: `Provider served only ${formatInt(curr.context.cachedTokens)} from cache`,
+      leftText: `${formatInt(previousHit)} tokens cached`,
+      rightText: `${formatInt(curr.context.cachedTokens)} read from cache`,
     });
   }
 
@@ -449,9 +449,12 @@ export function analyzeCacheAutopsy(
   const wastedTokens = bustDetected ? missingCached : 0;
   const wastedUsd = estimateCacheBustWasteUsd(curr.model, wastedTokens, writeTokens, hourWrites, inputTotal);
 
+  // A hit is a request that read what the previous one left in the cache, however much new content it added: a turn
+  // that adds a 30k tool result to a 30k prompt reads half its input from cache and lost nothing.
+  const reusedAll = expectedCached > 0 && curr.context.cachedTokens >= expectedCached * 0.9;
   const status: CacheAutopsy["status"] = bustDetected
     ? "bust"
-    : hitRatio >= 0.75
+    : hitRatio >= 0.75 || reusedAll
       ? "hit"
       : "warm";
 
@@ -514,6 +517,11 @@ function requestMessages(raw: string): string[] | undefined {
 
 export function attachAutopsies(turns: Turn[]): void {
   for (let i = 0; i < turns.length; i++) {
-    turns[i]!.autopsy = analyzeCacheAutopsy(i > 0 ? turns[i - 1] : undefined, turns[i]!);
+    const turn = turns[i]!;
+    // The same lifetime evidence the live proxy gives: what the earlier cache writes recorded, else the provider floor.
+    turn.autopsy = analyzeCacheAutopsy(i > 0 ? turns[i - 1] : undefined, turn, undefined, undefined, {
+      cacheTtlMs: measuredCacheTtlMs(turns.slice(0, i)),
+      retentionFloorMs: providerRetentionFloorMs(turn.provider, turn.model),
+    });
   }
 }
