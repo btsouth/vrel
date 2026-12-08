@@ -26,7 +26,9 @@ npm run build:npm      # compile to dist-npm/ for the npm package
 npm run build          # compile the native binary to dist/vrel (needs a scriptc-compatible linker)
 ```
 
-Run the typecheck and the tests before you call a change done. A change to `src/ui` should
+Locally, run the typecheck and the test files for what you changed
+(`node --test test/<name>.test.ts`). The `check` job in `.github/workflows/ci.yml` runs the
+typecheck and the full `npm test` on every push and pull request. A change to `src/ui` should
 also be looked at: `createTestApp` from `tui` renders the app without a terminal, and
 `test/ui.test.ts` shows how to press keys and read the screen back as text.
 
@@ -90,7 +92,7 @@ also be looked at: `createTestApp` from `tui` renders the app without a terminal
    dynamic objects. CI builds the native binary, so a construct scriptc rejects fails the build.
 9. **No network calls.** vrel talks to the network only in the wire-capture commands, where it
    forwards the agent's own requests to the provider it was already calling. There is no
-   telemetry and no update check. Keep it that way.
+   telemetry and no update check.
 
 ## Recipes
 
