@@ -1208,7 +1208,7 @@ export function createVrelUi(opts: CreateVrelUiOptions): VrelUiController {
   }
 
   return {
-    options: { view, keys: handleKey, theme: palette.tuiTheme, mouse: true },
+    options: { view, keys: handleKey, theme: palette.tuiTheme, mouse: { motion: false } },
     getTab: () => activeTab,
     getSelectedTurnIndex: () => selectedTurnIndex,
     setSelectedTurnIndex: (idx: number) => selectTurn(idx),
