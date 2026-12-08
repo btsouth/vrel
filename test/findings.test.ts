@@ -12,6 +12,7 @@ import {
   collectCrossSessionStats,
   collectDoctorReport,
   compareFindings,
+  computeSessionAnalytics,
   formatDoctorReport,
   startupFix,
   toShareDoctorReport,
@@ -533,4 +534,28 @@ test("stats --json carries generatedAt and since like doctor", (t) => {
   const stats = collectCrossSessionStats({ ...opts(home), days: 3 });
   assert.ok(Math.abs(Date.parse(stats.generatedAt) - 3 * 86_400_000 - Date.parse(stats.since!)) < 1_000);
   assert.equal(collectCrossSessionStats({ ...opts(home), days: 0 }).since, null);
+});
+
+test("the unused-tools finding names MCP tools never called, and never an agent's built-in tools", () => {
+  const store = createDemoStore();
+  const listChecks = { name: "mcp__github__list_checks", source: "mcp:github", hash: "f1", tokens: 1_900, preview: "{ ref: string }" };
+  const getIssue = { name: "mcp__linear__get_issue", source: "mcp:linear", hash: "f2", tokens: 1_100, preview: "{ id: string }" };
+  // A proxy capture labels a non-MCP tool "tool"; it is the agent's own and cannot be unloaded by disabling a server.
+  const custom = { name: "LocalTool", source: "tool", hash: "f3", tokens: 700, preview: "{}" };
+  for (const turn of store.turns) turn.toolSchemas = [...turn.toolSchemas, custom, getIssue, listChecks];
+  store.turns[1]!.messages.push({ role: "tool", label: "mcp__linear__get_issue", content: "", toolName: "mcp__linear__get_issue", toolArgs: '{"id":"BIL-9"}', toolResult: "BIL-9" });
+  const a = computeSessionAnalytics(store);
+  assert.deepEqual(a.unusedToolTax, { tools: ["mcp__github__list_checks"], tokensPerTurn: 1_900, turns: 6 });
+  const finding = a.findings.find((f) => f.id === "unused-tools");
+  assert.ok(finding, "an MCP tool that is never called is a finding");
+  assert.match(finding.title, /^1 tool schemas never called \(1\.9k tok\/turn\)$/);
+  for (const name of ["Glob", "NotebookEdit", "WebSearch", "LocalTool", "mcp__linear__get_issue"]) {
+    assert.ok(!a.unusedToolTax.tools.includes(name), `${name} is not listed`);
+  }
+
+  // Built-in tools alone, however many go uncalled, are never a finding.
+  const builtIn = computeSessionAnalytics(createDemoStore());
+  assert.ok(createDemoStore().turns[0]!.toolSchemas.some((t) => t.name === "Glob"), "the demo sends Glob and never calls it");
+  assert.deepEqual(builtIn.unusedToolTax.tools, []);
+  assert.equal(builtIn.findings.some((f) => f.id === "unused-tools"), false);
 });

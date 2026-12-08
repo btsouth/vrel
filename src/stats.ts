@@ -1,7 +1,7 @@
 import { redactSecrets } from "./bundle.ts";
 import { isKnownModel } from "./cache-diff.ts";
 import {
-  claudeWindowFrom, estimateCacheSavingsUsd, estimateUncachedCost, getModelPrice, isClaudeModel,
+  claudeDefaultWindow, claudeWindowFrom, estimateCacheSavingsUsd, estimateUncachedCost, getModelPrice, isClaudeModel,
   type WindowEvidence, type WindowSource,
 } from "./pricing.ts";
 import { boundedLabel, discoverLocalSessions, loadLocalSession, sessionAgent, type DiscoveredSession, type DiscoverLocalSessionsOptions, type SessionAgent } from "./sessions.ts";
@@ -232,8 +232,8 @@ export function addWindowEvidence(turns: Turn[], into: WindowEvidenceMap = new M
 }
 
 /**
- * The context window for a session's latest model, with where it comes from: the transcript's record, or this
- * session's own evidence (`own`, or its turns). Unknown is window 0.
+ * The context window for a session's latest model, with where it comes from: the transcript's record, this
+ * session's own evidence (`own`, or its turns), or the model's default where it has only one. Unknown is window 0.
  */
 export function resolveContextWindow(
   store: VrelStore, provider: string, model: string, own?: WindowEvidenceMap,
@@ -243,6 +243,9 @@ export function resolveContextWindow(
   const key = windowKey(provider, model);
   const fromSession = claudeWindowFrom((own ?? addWindowEvidence(store.turns)).get(key));
   if (fromSession > 0) return { window: fromSession, source: "session" };
+  // Claude Code and the API give these models one window; another agent running a Claude model may cap it lower.
+  const fromModel = provider === "anthropic" ? claudeDefaultWindow(model) : 0;
+  if (fromModel > 0) return { window: fromModel, source: "model" };
   return { window: 0, source: null };
 }
 
@@ -414,7 +417,8 @@ export function computeSessionAnalytics(
 
   const retryLoops = detectRetryLoops(store);
   const bustCauses = Array.from(bustCauseMap.values()).sort((a, b) => b.wastedUsd - a.wastedUsd || b.count - a.count);
-  const unusedTools = latestSchemas.filter((t) => !calledTools.has(t.name));
+  // MCP tools only: the fix is to disable a server, and an agent's built-in tools cannot be unloaded that way.
+  const unusedTools = latestSchemas.filter((t) => t.source.startsWith("mcp:") && !calledTools.has(t.name));
   const unusedToolTax = {
     tools: unusedTools.map((t) => t.name),
     tokensPerTurn: unusedTools.reduce((a, t) => a + t.tokens, 0),
@@ -566,7 +570,7 @@ function buildFindings(f: FindingInputs): SessionFinding[] {
     findings.push({
       id: cacheBustId(cause.cause),
       severity: "warn",
-      title: `${cause.title} ${cause.count}x (${fmtTokens(cause.wastedTokens)} tok re-sent)`,
+      title: `${cause.title}${cause.count > 1 ? ` ${cause.count}x` : ""} (${fmtTokens(cause.wastedTokens)} tok re-sent)`,
       detail: `Latest: ${cause.latestLabel || cause.title}.`,
       action: `${cause.fix} · [b] inspect`,
       fix: cause.fix,

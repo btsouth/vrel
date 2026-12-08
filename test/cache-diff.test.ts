@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { analyzeCacheAutopsy, formatIdle, measuredCacheTtlMs, providerRetentionFloorMs, type AutopsyEvidence } from "../src/cache-diff.ts";
+import { analyzeCacheAutopsy, attachAutopsies, formatIdle, measuredCacheTtlMs, providerRetentionFloorMs, type AutopsyEvidence } from "../src/cache-diff.ts";
 import { exportBundle, loadBundle } from "../src/bundle.ts";
-import { BUST_CAUSE_TITLE, bustLabel, classifyBustCause, turnNumberOffset } from "../src/insight.ts";
+import { BUST_CAUSE_TITLE, bustFix, bustLabel, classifyBustCause, turnNumberOffset } from "../src/insight.ts";
 import { createDemoStore } from "../src/demo-data.ts";
 import { estimateTurnCost, getModelPrice } from "../src/pricing.ts";
 import type { BustCause, Turn } from "../src/types.ts";
@@ -17,6 +17,8 @@ function fixture(): [Turn, Turn] {
   previous.context.cachedTokens = 8000;
   previous.context.uncachedInputTokens = 2000;
   previous.rawRequestJson = JSON.stringify({ messages: [{ role: "user", content: "Question" }] });
+  // The demo turn records what it wrote to the cache; these cases are about transcripts that record no writes.
+  for (const span of previous.spans) span.attributes = span.attributes.filter((a) => a.key !== "usage.cache_write_tokens");
   const current = structuredClone(previous);
   current.context.cachedTokens = 9000;
   current.context.uncachedInputTokens = 1000;
@@ -45,7 +47,7 @@ const mutations: { name: string; apply(turn: Turn): void; cause: RegExp; section
   { name: "system prompt mutation", apply: (turn) => { turn.systemPromptHash = "a new system hash"; }, cause: /System prompt/, section: "system" },
   { name: "MCP tool reorder", apply: (turn) => { turn.toolSchemas.reverse(); }, cause: /schema order/, section: "tools[0]" },
   { name: "tool hash mutation", apply: (turn) => { turn.toolSchemas[0]!.hash = "changed"; }, cause: /changed hash/, section: "tools[0]" },
-  { name: "tool count change", apply: (turn) => { turn.toolSchemas.pop(); }, cause: /Tool count changed/, section: "tools[9]" },
+  { name: "tool count change", apply: (turn) => { turn.toolSchemas.pop(); }, cause: /Tool count changed/, section: "tools[13]" },
   { name: "eviction with an unchanged wire prefix", apply: () => {}, cause: /^Model, system prompt, tools, messages, reasoning settings and tool choice identical on the wire; provider served it uncached$/, section: "cache-drop" },
   { name: "thinking settings change on the wire", apply: (turn) => {
     turn.rawRequestJson = '{"thinking":{"type":"enabled","budget_tokens":4000},"messages":[{"role":"user","content":"Question"}]}';
@@ -258,6 +260,37 @@ test("a 5m cache expires at 5 minutes, and subagent sessions say so", () => {
   assert.equal(subagent.rootCause, "Cache expired after a 7m gap (5m subagent cache)");
 });
 
+test("attachAutopsies classifies an expiry from the 5m writes a transcript recorded, as the live proxy does", () => {
+  const attached = (gapMs: number, writes: Parameters<typeof timedPair>[1]) => {
+    const [previous, current] = timedPair(gapMs, writes);
+    const turns = [previous, current];
+    for (const turn of turns) turn.autopsy = undefined;
+    attachAutopsies(turns);
+    assert.equal(turns[0]!.autopsy?.status, "cold");
+    return turns[1]!.autopsy!;
+  };
+  const five = { total: 100, fiveMinute: 100 };
+  const expired = attached(7 * MIN, five);
+  assert.equal(expired.status, "bust");
+  assert.equal(expired.cause, "ttl5m");
+  assert.equal(expired.rootCause, "Cache expired after a 7m gap (5m cache)");
+  assert.deepEqual(expired.diffs, [{ kind: "context", section: "cache-ttl", leftText: "8,100 tokens cached", rightText: "500 read from cache" }]);
+  assert.equal(expired.wastedTokens, 7600);
+  assert.equal(attached(5 * MIN - 1_000, five).cause, "other", "within the 5m lifetime the expiry is not the cause");
+  // No breakdown recorded: the provider floor makes it a likely expiry, worded as vrel's estimate.
+  const floor = attached(7 * MIN, { total: 100 });
+  assert.equal(floor.cause, "idle");
+  assert.match(floor.rootCause, /likely expired after a 7m gap/);
+  // A recorded 1h write outranks the 5m floor: a 20m pause is within its lifetime.
+  const hour = attached(20 * MIN, { total: 100, hour: 100 });
+  assert.equal(hour.cause, "other");
+  assert.equal(hour.rootCause, "Cache dropped after a 20m gap, within the 1h cache TTL; cause not in the transcript");
+  // A drop without a timed expiry keeps the cache-drop row.
+  const [previous, current] = timedPair(MIN, five);
+  attachAutopsies([previous, current]);
+  assert.deepEqual(current.autopsy!.diffs.find((d) => d.kind === "context"), { kind: "context", section: "cache-drop", leftText: "8,100 tokens cached", rightText: "500 read from cache" });
+});
+
 test("providers that do not record a TTL get a likely-expired label only past their documented retention", () => {
   // GPT-5.6 and later default to a 30m cache.
   assert.equal(providerRetentionFloorMs("openai", "gpt-6.2-sol"), 30 * MIN);
@@ -390,4 +423,18 @@ test("turnNumberOffset maps a tail window's turn numbers onto the whole session'
   assert.equal(turnNumberOffset([turn("x", 1), turn("y", 3)], all), 1, "falls back to aligning the last turns");
   assert.equal(turnNumberOffset([], all), 0);
   assert.equal(turnNumberOffset([turn("c", 1)], []), 0);
+});
+
+test("a healthy turn that adds a lot is a hit, and a tool choice change gets its own fix", () => {
+  const [previous, current] = fixture();
+  // The previous request left 10,000 tokens in the cache; this one reads all of them and adds 30,000 new.
+  current.context.cachedTokens = 10_000;
+  current.context.uncachedInputTokens = 30_000;
+  const grown = analyzeCacheAutopsy(previous, current);
+  assert.equal(grown.status, "hit", "25% of the input came from cache, and nothing reusable was lost");
+  current.context.cachedTokens = 6_000;
+  assert.equal(analyzeCacheAutopsy(previous, current).status, "warm", "part of what was cached was not read");
+
+  assert.match(bustFix({ ...grown, status: "bust", cause: "toolSchema", rootCause: "Tool choice changed (auto -> any)" }, "anthropic"), /^Keep tool choice the same/);
+  assert.match(bustFix({ ...grown, status: "bust", cause: "toolSchema", rootCause: "MCP/tool schema order mutated at index 6" }, "anthropic"), /^Tools come first in the cached prompt/);
 });

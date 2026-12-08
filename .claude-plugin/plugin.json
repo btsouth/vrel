@@ -1,7 +1,7 @@
 {
   "name": "vrel",
   "description": "Find what wastes tokens in Claude Code, Codex, Antigravity and Gemini CLI sessions: why the prompt cache broke, which command keeps failing and where the context went.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Tyler South",
     "url": "https://github.com/btsouth"

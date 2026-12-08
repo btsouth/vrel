@@ -772,6 +772,49 @@ test("proxy sizes the system prompt and tools with the ratio table, scaled to th
   assert.equal(implausible!.context.systemTokens, 10_000);
 });
 
+test("deferred tools (defer_loading) are not in the prompt: no schema, no tokens, and loading more of them is not a tool change", async (t) => {
+  const store: VrelStore = {
+    mode: "live", sessionName: "deferred", proxyPort: 0, turns: [], logs: [], latencySamplesMs: [], p95SamplesMs: [],
+  };
+  let requests = 0;
+  const upstream = await mock(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    requests += 1;
+    // The first request writes the prefix; the second reads all of it back.
+    const usage = requests === 1
+      ? { input_tokens: 10, cache_creation_input_tokens: 4_000, cache_read_input_tokens: 0, output_tokens: 1 }
+      : { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 4_000, output_tokens: 1 };
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ type: "message", model: "claude-opus-5-5", usage }));
+  });
+  t.after(upstream.close);
+  const proxy = await startVrelProxy({ port: 0, store, upstreamAnthropic: upstream.url });
+  t.after(proxy.close);
+  const bash = { name: "Bash", description: "b".repeat(2_000), input_schema: { type: "object" } };
+  const toolSearch = { name: "ToolSearch", description: "t".repeat(800), input_schema: { type: "object" } };
+  const loaded = { name: "mcp__tracker__list", description: "l".repeat(1_200), input_schema: { type: "object" } };
+  const deferred = (name: string) => ({ name, description: "d".repeat(5_000), input_schema: { type: "object" }, defer_loading: true });
+  const toolLists = [
+    [bash, deferred("mcp__tracker__get"), toolSearch, loaded],
+    // More deferred tools, in another order: none of them is in the prompt, so the cached prefix is the same.
+    [bash, deferred("mcp__github__search"), deferred("mcp__tracker__get"), toolSearch, loaded],
+  ];
+  for (const tools of toolLists) {
+    const response = await post(`http://127.0.0.1:${proxy.port}/v1/messages`, { model: "claude-opus-5-5", system: "System", tools, messages: [{ role: "user", content: "hi" }] });
+    await response.text();
+  }
+  const [first, second] = store.turns;
+  assert.ok(first && second);
+  assert.deepEqual(first.toolSchemas.map((tool) => [tool.name, tool.source]), [["Bash", "tool"], ["ToolSearch", "tool"], ["mcp__tracker__list", "mcp:tracker"]]);
+  const loadedTokens = first.toolSchemas.find((tool) => tool.name === "mcp__tracker__list")!.tokens;
+  assert.ok(loadedTokens > 0);
+  assert.equal(first.context.mcpTokens, loadedTokens, "a deferred MCP tool adds no tokens");
+  assert.equal(first.context.toolsTokens, first.toolSchemas.filter((tool) => tool.source === "tool").reduce((a, tool) => a + tool.tokens, 0));
+  assert.deepEqual(second.toolSchemas, first.toolSchemas);
+  assert.equal(second.autopsy?.status, "hit");
+  assert.equal(second.autopsy?.cause, undefined);
+});
+
 test("a capture past its 200-request limit says how many it dropped, in the bundle and in inspect; metadata.user_id is redacted", async (t) => {
   const store: VrelStore = {
     mode: "live", sessionName: "long", proxyPort: 0, turns: [], logs: [], latencySamplesMs: [], p95SamplesMs: [],

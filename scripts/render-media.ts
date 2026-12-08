@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createTestApp, type TestCell } from "tui";
 import { createDemoStore } from "../src/demo-data.ts";
+import { computeSessionAnalytics } from "../src/stats.ts";
 import { createVrelUi } from "../src/ui/app.ts";
 
 const COLS = 122;
@@ -86,7 +87,7 @@ function measureBinary(): { binaryMb: string; startupMs: string } {
   let startupMs = "3";
   try {
     const size = statSync(binPath).size;
-    binaryMb = (size / (1024 * 1024)).toFixed(1);
+    binaryMb = (size / 1_000_000).toFixed(1);
     const runs: number[] = [];
     for (let i = 0; i < 7; i++) {
       const t0 = performance.now();
@@ -104,34 +105,39 @@ function measureBinary(): { binaryMb: string; startupMs: string } {
 
 function buildChoreography(binaryMb: string, startupMs: string): CapturedFrame[] {
   const fullDemo = createDemoStore();
+  // The first Fleet row is the session the video opens, so its numbers come from that session.
+  const demoStats = computeSessionAnalytics(fullDemo);
+  const lastError = demoStats.errorSamples.at(-1);
+  const demoIssue = lastError ? `✕ T${lastError.turnNumber} ${lastError.toolName}: ${lastError.snippet}` : "";
   const now = Date.now();
-  // A window is shown as a percentage only where the transcript records or proves it (Codex, and the
-  // demo session); the other rows show the prompt size, as the real Fleet does.
+  // A window is shown as a percentage only where it is known, as in the real Fleet: Codex records one (475k for
+  // gpt-6.2-sol) and current Claude models have 1M; Antigravity records none, so that row shows the prompt size.
   const demoFleet = [
     {
-      id: "s1", kind: "claude" as const, label: "claude · acme-billing", summary: "Fix checkout deadlock and inspect MCP cache bust",
-      mtimeMs: now - 15_000, turns: 42, truncatedTurns: 0, costUsd: 6.42, savedUsd: 54.1, unpricedTurns: 0,
-      inputTokens: 4_860_000, cachedTokens: 4_665_600, outputTokens: 52_000, wastedTokens: 102_980,
-      hitRatio: 0.96, contextFillRatio: 0.71, contextWindow: 200_000, latestContextTokens: 142_000, bustCount: 1, toolErrors: 2, model: "claude-opus-5-5",
-      latestIssue: "✕ T5 POST /api/v2/checkout: 500 deadlock detected on relation invoices",
+      id: "s1", kind: "claude" as const, label: "claude · acme-billing", summary: "PR #482 makes /api/v2/checkout time out. Find out why.",
+      mtimeMs: now - 15_000, turns: demoStats.totalTurns, truncatedTurns: 0, costUsd: demoStats.totalCostUsd, savedUsd: demoStats.cacheSavedUsd, unpricedTurns: 0,
+      inputTokens: demoStats.totalInputTokens, cachedTokens: demoStats.totalCachedTokens, outputTokens: demoStats.totalOutputTokens, wastedTokens: demoStats.wastedTokens,
+      hitRatio: demoStats.avgCacheHitRatio, contextFillRatio: demoStats.contextFillRatio, contextWindow: demoStats.contextWindow, latestContextTokens: demoStats.latestContextTokens,
+      bustCount: demoStats.bustCount, toolErrors: demoStats.errorCount, model: "claude-opus-5-5",
+      latestIssue: demoIssue,
     },
     {
       id: "s2", kind: "gemini" as const, label: "antigravity · api-gateway", summary: "Audit OAuth token refresh middleware and rate limits",
       mtimeMs: now - 45_000, turns: 68, truncatedTurns: 0, costUsd: 11.20, savedUsd: 98.4, unpricedTurns: 0,
-      inputTokens: 9_420_000, cachedTokens: 9_231_600, outputTokens: 88_000, wastedTokens: 206_000,
-      hitRatio: 0.98, contextFillRatio: 0, contextWindow: 0, latestContextTokens: 172_000, bustCount: 2, toolErrors: 1, model: "gemini-4-neon-high",
+      inputTokens: 9_420_000, cachedTokens: 9_231_600, outputTokens: 88_000, wastedTokens: 154_000,
+      hitRatio: 0.98, contextFillRatio: 0, contextWindow: 0, latestContextTokens: 172_000, bustCount: 1, toolErrors: 1, model: "gemini-4-neon-high",
     },
     {
       id: "s3", kind: "codex" as const, label: "codex · checkout-worker", summary: "Add Postgres skip-locked queue test suite",
       mtimeMs: now - 600_000, turns: 31, truncatedTurns: 0, costUsd: 1.84, savedUsd: 19.2, unpricedTurns: 0,
       inputTokens: 2_180_000, cachedTokens: 2_071_000, outputTokens: 31_000, wastedTokens: 0,
-      hitRatio: 0.95, contextFillRatio: 0.34, contextWindow: 400_000, latestContextTokens: 136_000, bustCount: 0, toolErrors: 3, model: "gpt-6.2-sol",
+      hitRatio: 0.95, contextFillRatio: 136_000 / 475_000, contextWindow: 475_000, latestContextTokens: 136_000, bustCount: 0, toolErrors: 3, model: "gpt-6.2-sol",
     },
     {
       id: "s4", kind: "claude" as const, label: "claude · design-system", summary: "Refactor button contrast tokens for light theme",
       mtimeMs: now - 3_600_000, turns: 19, truncatedTurns: 0, costUsd: 1.15, savedUsd: 12.6, unpricedTurns: 0,
       inputTokens: 1_140_000, cachedTokens: 1_105_800, outputTokens: 14_000, wastedTokens: 0,
-      hitRatio: 0.97, contextFillRatio: 0, contextWindow: 0, latestContextTokens: 56_000, bustCount: 0, toolErrors: 0, model: "claude-sonnet-5-5",
+      hitRatio: 0.97, contextFillRatio: 56_000 / 1_000_000, contextWindow: 1_000_000, latestContextTokens: 56_000, bustCount: 0, toolErrors: 0, model: "claude-sonnet-5-5",
     },
   ];
 
@@ -208,9 +214,9 @@ function buildChoreography(binaryMb: string, startupMs: string): CapturedFrame[]
 
   // --- SCENE 3: p shows why the prefix broke ---
   app.press("p");
-  app.press("j");
+  for (let i = 0; i < 6; i++) app.press("j");
   app.settle();
-  snap(4.4, "coral", "p", "Why, from a capture made with vrel claude: an MCP server reordered its tools", "hero-cache-diff.png");
+  snap(4.4, "coral", "p", "Why: turn 5 came 7 minutes after turn 4, and this cache lasts 5", "hero-cache-diff.png");
 
   // --- SCENE 4: Audit: diagnosis with fixes, and the event stream ---
   app.press("3");
@@ -388,7 +394,7 @@ function drawOutro(frame) {
 
   // 3 crisp stat pills (real facts, no synthetic startup benchmark)
   const stats = [
-    { val: (frame.binaryMb || '7.0') + ' MB', lbl: 'Native binary via tui + scriptc' },
+    { val: (frame.binaryMb || '8.5') + ' MB', lbl: 'Native binary at vrel.dev' },
     { val: '--json', lbl: 'Built for your agent to run' },
     { val: '100% local', lbl: 'No account, nothing uploaded' },
   ];

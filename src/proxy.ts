@@ -211,6 +211,8 @@ function toolsFrom(request: Record<string, unknown>, provider: AIProvider): Tool
     const declarations = array(item.functionDeclarations ?? item.function_declarations);
     for (const schema of declarations.length > 0 ? declarations : [value]) {
       const tool = object(schema);
+      // A deferred tool (Claude tool search) is not in the prompt until it is loaded: no tokens, no cached prefix.
+      if (tool.defer_loading === true) continue;
       const name = string(tool.name ?? object(tool.function).name ?? tool.type) || Object.keys(tool)[0];
       if (!name) continue;
       const raw = wireText(schema);

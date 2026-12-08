@@ -95,7 +95,7 @@ API's cache diagnostics".
 | Cache likely expired after a pause | A long gap, but the transcript records no cache lifetime. The cutoff (5 minutes, 30 for OpenAI GPT-5.6 and later) is vrel's heuristic, so expiry is likely, not certain. | Same as above: compact or continue from a handoff before a long wait. |
 | Model switched mid-thread | The model changed on the same conversation (recorded in the transcript, or reported by the API). The cache is per model, so the whole context was sent again to the new model. | Keep one model per thread. Start a new thread to change models. |
 | This model's cache was gone when it ran again | Models took turns (an orchestrator and its worker). When this model ran again its own cache read had dropped, and another model ran in between. That is what was observed; another model's calls do not evict this model's cache, and the transcript does not show why it lapsed. The evidence names the models in between and the gap since this model's own call. | Often nothing. If it repeats, one option is to give the other model its own thread or session. Do not tell the user the other model caused it. |
-| MCP/tool schema changed | A tool was added, removed, reordered or changed, or the tool choice changed. Seen in wire captures, or reported by Claude Code in its transcript. | Do not add or reconnect MCP servers mid-session. Pin tool order in the MCP server. |
+| MCP/tool schema changed | A tool was added, removed, reordered or changed, or the tool choice changed. Seen in wire captures, or reported by Claude Code in its transcript. | Add or disable MCP servers and tools between sessions, not mid-task. In Claude Code with tool search on (the default), MCP tools are deferred and do not affect the cache. |
 | System prompt changed | The system prompt differs from the previous request's (wire capture, or reported by Claude Code). | Keep timestamps and volatile state out of the system prompt. |
 | Message history changed | An earlier message in the request was rewritten. | For Claude Code, rerun under `vrel claude` to see which one. |
 | Compaction missed the cache | The compaction request itself re-read the whole context uncached. The turn after a compaction starts a new prefix and is not counted as a bust. | Start new threads before the context fills. |
@@ -130,11 +130,14 @@ the agent's feedback loop, not waste. `inspect` has the same under `toolCalls` a
 failure with `check`.
 
 Context pressure lists threads at 75% or more of their window. Offer `vrel handoff` for those.
-It counts only sessions whose window is known: recorded in the transcript (Codex), or for a
-Claude model proven by that session's own requests: a prompt above 200k (the 1M window) or an
-automatic compaction at or below 200k (the 200k window). Claude Code does not record which window a session has, and
-Gemini CLI and Antigravity record none, so `inspect` gives `context.window: null` and
-`fillRatio: null` there: report the token count, never a percentage.
+It counts only sessions whose window is known: recorded in the transcript (Codex), proven for a
+Claude model by that session's own requests (a prompt above 200k is the 1M window, an automatic
+compaction at or below 200k is the 200k window), or the model's own when it has one size (1M for
+Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and Fable; `windowSource: "model"`). Opus 4.6 and
+Sonnet 4.6 come in two sizes and Gemini CLI and Antigravity record none, so `inspect` gives
+`context.window: null` and `fillRatio: null` there: report the token count, never a percentage.
+Claude Code compacts near 400k by default, so a low percentage of a 1M window does not mean
+compaction is far off.
 
 Forked or copied transcripts repeat requests; `doctor` and `stats` count each provider
 request id once and say how many they skipped in `duplicateRequestsSkipped`.
