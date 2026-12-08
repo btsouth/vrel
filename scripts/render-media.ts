@@ -114,7 +114,7 @@ function buildChoreography(binaryMb: string, startupMs: string): CapturedFrame[]
   // gpt-6.2-sol) and current Claude models have 1M; Antigravity records none, so that row shows the prompt size.
   const demoFleet = [
     {
-      id: "s1", kind: "claude" as const, label: "claude · acme-billing", summary: "PR #482 makes /api/v2/checkout time out. Find out why.",
+      id: "s1", kind: "claude" as const, label: "claude · acme-billing", summary: "PR #482 made /api/v2/checkout slow. The handler is in src/checkout.ts. Find out why.",
       mtimeMs: now - 15_000, turns: demoStats.totalTurns, truncatedTurns: 0, costUsd: demoStats.totalCostUsd, savedUsd: demoStats.cacheSavedUsd, unpricedTurns: 0,
       inputTokens: demoStats.totalInputTokens, cachedTokens: demoStats.totalCachedTokens, outputTokens: demoStats.totalOutputTokens, wastedTokens: demoStats.wastedTokens,
       hitRatio: demoStats.avgCacheHitRatio, contextFillRatio: demoStats.contextFillRatio, contextWindow: demoStats.contextWindow, latestContextTokens: demoStats.latestContextTokens,
@@ -216,12 +216,12 @@ function buildChoreography(binaryMb: string, startupMs: string): CapturedFrame[]
   app.press("p");
   for (let i = 0; i < 6; i++) app.press("j");
   app.settle();
-  snap(4.4, "coral", "p", "Why: turn 5 came 7 minutes after turn 4, and this cache lasts 5", "hero-cache-diff.png");
+  snap(4.4, "coral", "p", "Why: 7 minutes idle. API-key sessions cache for 5 minutes, subscriptions for an hour.", "hero-cache-diff.png");
 
   // --- SCENE 4: Audit: diagnosis with fixes, and the event stream ---
   app.press("3");
   app.settle();
-  snap(4.2, "mint", "3", "Audit: where the context went, and a fix for every finding", "hero-audit.png");
+  snap(4.2, "mint", "3", "Audit: what broke, what to do about it, and where the context went", "hero-audit.png");
 
   app.press("e");
   app.settle();

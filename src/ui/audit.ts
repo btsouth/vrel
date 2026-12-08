@@ -368,7 +368,7 @@ function drawDiagnosis(frame: Frame, r: Rect, a: SessionAnalytics, state: AuditS
   };
   // Fullest form that shows every finding: two detail lines, then one, then none, with the fix whole (up to five
   // lines). When even that hides a finding, a fix may end in … if cutting it gets another finding onto the panel.
-  const forms: Array<[number, number]> = [[2, 5], [1, 5], [0, 5], [0, 4], [0, 3]];
+  const forms: Array<[number, number]> = [[2, 5], [1, 5], [0, 5], [2, 3], [1, 3], [0, 4], [0, 3]];
   let blocks = layoutAs(2, 5);
   let shown = fitCount(blocks);
   for (const [detailLines, actionLines] of forms) {

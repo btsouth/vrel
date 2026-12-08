@@ -47,7 +47,7 @@ const mutations: { name: string; apply(turn: Turn): void; cause: RegExp; section
   { name: "system prompt mutation", apply: (turn) => { turn.systemPromptHash = "a new system hash"; }, cause: /System prompt/, section: "system" },
   { name: "MCP tool reorder", apply: (turn) => { turn.toolSchemas.reverse(); }, cause: /schema order/, section: "tools[0]" },
   { name: "tool hash mutation", apply: (turn) => { turn.toolSchemas[0]!.hash = "changed"; }, cause: /changed hash/, section: "tools[0]" },
-  { name: "tool count change", apply: (turn) => { turn.toolSchemas.pop(); }, cause: /Tool count changed/, section: "tools[13]" },
+  { name: "tool count change", apply: (turn) => { turn.toolSchemas.pop(); }, cause: /Tool count changed/, section: "tools[11]" },
   { name: "eviction with an unchanged wire prefix", apply: () => {}, cause: /^Model, system prompt, tools, messages, reasoning settings and tool choice identical on the wire; provider served it uncached$/, section: "cache-drop" },
   { name: "thinking settings change on the wire", apply: (turn) => {
     turn.rawRequestJson = '{"thinking":{"type":"enabled","budget_tokens":4000},"messages":[{"role":"user","content":"Question"}]}';

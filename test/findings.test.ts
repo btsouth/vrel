@@ -549,13 +549,13 @@ test("the unused-tools finding names MCP tools never called, and never an agent'
   const finding = a.findings.find((f) => f.id === "unused-tools");
   assert.ok(finding, "an MCP tool that is never called is a finding");
   assert.match(finding.title, /^1 tool schemas never called \(1\.9k tok\/turn\)$/);
-  for (const name of ["Glob", "NotebookEdit", "WebSearch", "LocalTool", "mcp__linear__get_issue"]) {
+  for (const name of ["NotebookEdit", "WebSearch", "Skill", "LocalTool", "mcp__linear__get_issue"]) {
     assert.ok(!a.unusedToolTax.tools.includes(name), `${name} is not listed`);
   }
 
   // Built-in tools alone, however many go uncalled, are never a finding.
   const builtIn = computeSessionAnalytics(createDemoStore());
-  assert.ok(createDemoStore().turns[0]!.toolSchemas.some((t) => t.name === "Glob"), "the demo sends Glob and never calls it");
+  assert.ok(createDemoStore().turns[0]!.toolSchemas.some((t) => t.name === "NotebookEdit"), "the demo sends NotebookEdit and never calls it");
   assert.deepEqual(builtIn.unusedToolTax.tools, []);
   assert.equal(builtIn.findings.some((f) => f.id === "unused-tools"), false);
 });

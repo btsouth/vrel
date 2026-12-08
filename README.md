@@ -190,7 +190,9 @@ vrel separates what it measured from what it estimated, and says which in the ou
   the session shows nothing else. One session never decides another's window. Where none of
   this applies (Opus 4.6 and Sonnet 4.6 come in two sizes, Gemini CLI and Antigravity record
   none), vrel shows the token count and no percentage, and raises no "nearly full" finding.
-  Claude Code compacts near 400k by default, well before a 1M window fills.
+  Claude Code compacts near 400k by default, well before a 1M window fills. A session held
+  to 200k (`CLAUDE_CODE_DISABLE_1M_CONTEXT`, or a gateway) is shown against 1M until its
+  first compaction shows the smaller window.
 - **Tool failures** are counted against the number of tool calls. Failed tests, builds and
   linters are counted apart from other failures, by command name, because a failing test is
   feedback and not waste.

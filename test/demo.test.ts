@@ -102,9 +102,10 @@ test("demo: output includes thinking, is what the next request carries, and arri
 
 test("demo: tools are Claude Code's, every call has one row, and the failed test is the failure", () => {
   const names = turns[0]!.toolSchemas.map((t) => t.name);
+  // Glob and Grep are absent by default on macOS and Linux, where the agent searches through Bash.
   assert.deepEqual(names, [
-    "Agent", "AskUserQuestion", "Bash", "Edit", "ExitPlanMode", "Glob", "Grep", "NotebookEdit", "Read", "Skill",
-    "ToolSearch", "WebFetch", "WebSearch", "Write",
+    "Agent", "AskUserQuestion", "Bash", "Edit", "ExitPlanMode", "NotebookEdit", "Read", "Skill", "ToolSearch", "WebFetch",
+    "WebSearch", "Write",
   ]);
   assert.deepEqual(names, [...names].sort(), "built-in tools are sent sorted by name");
   for (const t of turns[0]!.toolSchemas) assert.equal(t.source, "builtin", `${t.name}: MCP tools are deferred, not sent`);
@@ -115,32 +116,65 @@ test("demo: tools are Claude Code's, every call has one row, and the failed test
     assert.equal(turn.context.toolsTokens, 13_870, `T${turn.index} tool tokens`);
     assert.equal(turn.context.mcpTokens, 0, `T${turn.index} has no MCP tool tokens`);
   }
+
+  // Every span besides the model call is a call the agent made, in the order it made them.
   let toolCalls = 0;
   for (const turn of turns) {
     const calls = turn.messages.filter((m) => m.toolName);
+    const spans = turn.spans.filter((s) => s.kind !== "llm");
     toolCalls += calls.length;
-    for (const call of calls) {
-      const spans = turn.spans.filter((s) => s.name === call.toolName);
-      assert.equal(spans.length, calls.filter((m) => m.toolName === call.toolName).length, `T${turn.index} ${call.toolName}: one span per call`);
+    assert.deepEqual(spans.map((s) => s.kind), calls.map(() => "tool"), `T${turn.index}: every non-LLM span is a tool call`);
+    assert.deepEqual(spans.map((s) => s.name), calls.map((m) => m.toolName), `T${turn.index}: one span per call, in order`);
+    for (const [i, span] of spans.entries()) {
+      const path = span.attributes.find((a) => a.key === "path")?.value;
+      if (path !== undefined) assert.equal(path, (JSON.parse(calls[i]!.toolArgs!) as { file_path: string }).file_path, `T${turn.index} ${span.name} path`);
     }
-    assert.equal(turn.spans.filter((s) => s.kind === "tool").length, calls.length, `T${turn.index}: every tool span is a call`);
   }
-  assert.equal(turns[3]!.messages.some((m) => m.toolName), false, "turn 4 is a reply only");
+  assert.deepEqual(turns.map((t) => t.messages.filter((m) => m.toolName).map((m) => m.toolName)), [
+    ["Bash", "Read"], ["Read", "Read", "Read"], ["Bash", "Read", "Read"], [], ["Edit", "Bash"], ["Edit", "Bash"],
+  ], "calls per turn; turn 4 is a reply only");
   const a = computeSessionAnalytics(store);
-  assert.equal(toolCalls, 8, "the agent's own calls");
-  const appSpans = turns.reduce((n, t) => n + t.spans.filter((s) => s.kind !== "llm" && s.kind !== "tool").length, 0);
-  assert.equal(appSpans, 8, "3 app spans under the T3 curl, 3 under the failing T5 test, 2 under the passing T6 test");
-  assert.equal(a.toolCallCount, toolCalls + appSpans);
-  assert.equal(a.toolCallCount, 16);
+  assert.equal(toolCalls, 12, "the agent's own calls");
+  assert.equal(a.toolCallCount, toolCalls, "the call count is the agent's own calls, nothing else");
   assert.deepEqual(a.unusedToolTax.tools, [], "built-in tools are not reported as unused schemas");
   assert.deepEqual(a.findings.map((f) => f.id), ["tool-failure.Bash", "cache-bust.ttl5m", "context-item.toolResult.Read"], "no unused-tools finding");
-  const failedTest = a.errorSamples.find((e) => e.toolName === "Bash");
-  assert.ok(failedTest, "the failed npm test is a failure");
+  assert.equal(a.findings[0]!.title, "1 tool error (in Bash)");
+  assert.equal(a.errorCount, 1);
+  assert.equal(a.checkErrorCount, 1, "the one failure is a check");
+  assert.equal(a.errorSamples.length, 1);
+  const failedTest = a.errorSamples[0]!;
+  assert.equal(failedTest.toolName, "Bash");
   assert.equal(failedTest.arg, "npm test -- checkout.spec.ts");
   assert.equal(failedTest.check, true, "and it is counted as a check");
   assert.equal(failedTest.turnNumber, 5);
-  assert.equal(a.errorCount, 3);
-  assert.equal(a.errorSamples.every((e) => e.turnNumber === 5), true, "all three errors are in turn 5");
+});
+
+test("demo: tool results stay within what Claude Code keeps inline, and raw requests count their messages", () => {
+  for (const turn of turns) {
+    for (const block of turn.contextAdded!) {
+      if (block.source !== "toolResult") continue;
+      // Claude Code keeps roughly 30,000 characters of Bash output inline, and Read refuses a file above 25,000 tokens.
+      if (block.name === "Bash") assert.ok(block.tokens <= 7_500, `T${turn.index} Bash ${block.label}: ${block.tokens}`);
+      if (block.name === "Read") assert.ok(block.tokens <= 25_000, `T${turn.index} Read ${block.label}: ${block.tokens}`);
+    }
+  }
+  const results = turns.flatMap((t) => t.contextAdded!.filter((b) => b.source === "toolResult").map((b) => `${b.name} ${b.label ?? ""} ${b.tokens}`.trim()));
+  assert.ok(results.includes("Read src/billing/rollup.ts 24600"), "the heaviest Read is just under the limit");
+  assert.ok(results.some((r) => r.startsWith("Bash curl ")), "the curl output is in the prompt");
+
+  // Turn n's request carries the first prompt and two messages for every earlier turn: 1, 3, 5, 7, 9, 11.
+  const counts = turns.map((t) => {
+    const comment = /\/\* (\d+) messages?, ([\d,]+) input tokens \*\//.exec(t.rawRequestJson);
+    if (comment) {
+      assert.equal(Number(comment[2]!.replace(/,/g, "")), prompt(t.index - 1), `T${t.index}: the comment's input tokens are the prompt total`);
+      return Number(comment[1]);
+    }
+    // The first request lists its messages (its tools are a comment, so it is not JSON as a whole).
+    const messages = t.rawRequestJson.slice(t.rawRequestJson.indexOf('"messages"'));
+    return messages.match(/"role":/g)?.length ?? 0;
+  });
+  assert.deepEqual(counts, [1, 3, 5, 7, 9, 11]);
+  assert.equal(turns[0]!.messages[0]!.content, "PR #482 made `/api/v2/checkout` slow. The handler is in `src/checkout.ts`. Find out why.");
 });
 
 test("demo: the window is Opus 5.5's 1M, found the way it is for a real session", () => {

@@ -127,7 +127,7 @@ test("demo without a fleet has two tabs, starts on Session, and switches inspect
   assert.match(screen(), /PREFIX DIFF/);
   assert.match(screen(), /PREFIX DIFF · TURN 4 VS TURN 5/);
   assert.match(screen(), /cache-ttl +117,174 tokens cached +│ +0 read from cache/);
-  assert.match(screen(), /✓ all 14 tool schemas \(13,870 tok\) matched/);
+  assert.match(screen(), /✓ all 12 tool schemas \(13,870 tok\) matched/);
   app.press("m");
   assert.equal(ui.getInspectorMode(), "wire");
   app.press("d");
@@ -260,8 +260,11 @@ test("session switcher scrolls past the viewport and huge turns render cleanly",
   app.press("enter");
   assert.equal(ui.getSelectedTurnIndex(), 4);
   app.press("d");
-  app.press("pagedown");
+  // With one failure above it, the bust section starts on the Detail's first page.
   assert.match(screenOf(app), /Re-sent: 1\.3M tokens that had been cached/);
+  assert.doesNotMatch(screenOf(app), /\bNaN\b|\bInfinity\b/);
+  app.press("pagedown");
+  assert.match(screenOf(app), /DETAIL · \d+\/\d+/);
   assert.doesNotMatch(screenOf(app), /\bNaN\b|\bInfinity\b/);
 });
 
@@ -1007,7 +1010,7 @@ test("Audit shows where the context went at 100x30 and 140x40, and HEAVIEST jump
     app.press("down");
     app.press("enter");
     assert.equal(ui.getTab(), "session");
-    assert.equal(store.turns[ui.getSelectedTurnIndex()]!.index, 4, "the second heaviest item entered on T4");
+    assert.equal(store.turns[ui.getSelectedTurnIndex()]!.index, 2, "the second heaviest item (src/checkout.ts) entered on T2");
 
     app.press("2");
     const row = app.find("T3   ■");
@@ -1079,7 +1082,7 @@ test("Session shows how the context grew on the turn, apart from the new tokens"
     const s = screenOf(app);
     assert.match(s, /TURN 5 · 55\.4s · \+133k new/);
     const line = s.split("\n").find((l) => l.includes("CONTEXT +")) ?? "";
-    assert.match(line, /CONTEXT \+15k  edited files 13k · thinking 1\.3k/, `${columns}x${rows}`);
+    assert.match(line, columns >= 122 ? /CONTEXT \+15k  attached files 9\.0k · edited files 4\.1k/ : /CONTEXT \+15k  attached files 9\.0k/, `${columns}x${rows}`);
     assert.doesNotMatch(line, /\bnew\b/);
   }
 });
@@ -1174,8 +1177,10 @@ test("a window read from the end of a large file keeps the Session's turn number
   const app = createTestApp({ ...ui.options, columns: 140, rows: 40 });
   const s = screenOf(app);
   assert.match(s, /early +■ Read output +25k/, "an item from before the window has no Session number");
-  assert.match(s, /T1 +■ Bash output +32k/, "T4 of the whole session is T1 here");
+  assert.match(s, /early +■ Read output +12k/);
+  assert.match(s, /T1 +■ Read output +16k/, "T4 of the whole session is T1 here");
   app.press("h");
+  app.press("down");
   app.press("down");
   app.press("enter");
   assert.equal(ui.getTab(), "session");
@@ -1190,7 +1195,7 @@ test("context details: empty groups stay out of the legend, the jump says where 
   assert.doesNotMatch(legend, /Compaction|compact|Not attributed|other 0%/);
   app.press("h");
   app.press("enter");
-  assert.match(screenOf(app), /T3 · src\/checkout\.ts/);
+  assert.match(screenOf(app), /T3 · src\/billing\/rollup\.ts/);
 
   // A turn whose prompt did not grow says so instead of listing parts.
   const flat = createDemoStore();
@@ -1199,7 +1204,7 @@ test("context details: empty groups stay out of the legend, the jump says where 
   const flatApp = createTestApp({ ...createVrelUi({ store: flat }).options, columns: 122, rows: 33 });
   assert.match(screenOf(flatApp), /CONTEXT \+0  nothing added since the previous request/);
   const split = createTestApp({ ...createVrelUi({ store: createDemoStore() }).options, columns: 122, rows: 33 });
-  assert.match(screenOf(split), /CONTEXT \+15k  edited files 13k · thinking 1\.3k · reply 1\.0k.*est\./, "the split is marked as an estimate");
+  assert.match(screenOf(split), /CONTEXT \+15k  attached files 9\.0k · edited files 4\.1k.*est\./, "the split is marked as an estimate");
 
   // History whose turn ids match but whose requests differ is not merged.
   const full = createDemoStore();
@@ -1230,6 +1235,50 @@ test("the Session inspector and Audit diagnosis give a bust the same context-awa
   mixed.turns[5]!.autopsy = { ...mixed.turns[4]!.autopsy!, rootCause: "Cache expired after 9m idle (5m cache)" };
   assert.equal(computeSessionAnalytics(mixed).bustCauses.find((c) => c.cause === "ttl5m")!.fix, BUST_CAUSE_FIX.ttl5m);
   assert.doesNotMatch(BUST_CAUSE_FIX.ttl5m, /subagentPromptCacheTtl/);
+});
+
+test("app spans under a tool call (OTel http, db, cache) count as calls, their failures as errors, and draw in the waterfall", () => {
+  // The demo has only the agent's own calls; add the traced app spans a real capture gets under the curl and the failing test.
+  const store = createDemoStore();
+  const t3 = store.turns[2]!;
+  const t5 = store.turns[4]!;
+  const curl = t3.spans.find((sp) => sp.name === "Bash")!;
+  const npmTest = t5.spans.find((sp) => sp.name === "Bash" && sp.status === "error")!;
+  t3.spans.push(
+    { id: "s3-http", parentId: curl.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "ok", startMs: curl.startMs + 130, durationMs: 412, detail: "200 OK · trace 8f31c902a1", attributes: [{ key: "http.status_code", value: "200" }] },
+    { id: "s3-db", parentId: "s3-http", name: "db.SELECT invoices rollup", service: "otel:postgres", kind: "db", status: "warn", startMs: curl.startMs + 166, durationMs: 361, hot: true, detail: "361ms inside checkout tx", attributes: [{ key: "db.rows", value: "412890" }] },
+  );
+  t5.spans.push(
+    { id: "s5-http", parentId: npmTest.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "error", startMs: npmTest.startMs + 1880, durationMs: 1080, hot: true, detail: "500 deadlock detected", attributes: [{ key: "http.status_code", value: "500" }] },
+    { id: "s5-cache", parentId: "s5-http", name: "redis.GET idempotency:chk_9921", service: "otel:redis", kind: "cache", status: "ok", startMs: npmTest.startMs + 1900, durationMs: 18, detail: "MISS", attributes: [{ key: "cache.hit", value: "false" }] },
+    { id: "s5-db", parentId: "s5-http", name: "db.LOCK invoices", service: "otel:postgres", kind: "db", status: "error", startMs: npmTest.startMs + 1928, durationMs: 992, hot: true, detail: "ERROR 40P01: deadlock detected", attributes: [{ key: "sqlstate", value: "40P01" }] },
+  );
+
+  const a = computeSessionAnalytics(store);
+  assert.equal(a.toolCallCount, 12 + 5, "the agent's 12 calls and the 5 app spans");
+  assert.equal(a.errorCount, 3);
+  assert.equal(a.checkErrorCount, 1, "only the npm test is a check");
+  assert.deepEqual(a.errorSamples.map((e) => [e.toolName, e.check, e.turnNumber]), [
+    ["Bash", true, 5], ["POST /api/v2/checkout", false, 5], ["db.LOCK invoices", false, 5],
+  ]);
+  assert.equal(a.findings[0]!.title, "3 tool errors (3 distinct calls)");
+
+  const ui = createVrelUi({ store, initialTurnIndex: 4 });
+  const app = createTestApp({ ...ui.options, columns: 140, rows: 50 });
+  const raw = screenOf(app).replace(/▀/g, " ");
+  assert.match(raw, /✕ 3 err · ⚡ 1 bust/);
+  assert.match(raw, /HTTP POST \/api\/v2\/che… +[·▏▎▍▌▋▊▉█]+ +1\.1s/);
+  assert.match(raw, /DB {3}db\.LOCK invoices +[·▏▎▍▌▋▊▉█]+ +992ms/);
+  assert.match(raw, /\+2 more spans · all listed in Detail below/);
+  assert.match(raw, /✕ FAILED  POST \/api\/v2\/checkout  500 deadlock detected/);
+  assert.match(raw, /✕ FAILED  db\.LOCK invoices  ERROR 40P01: deadlock detected/);
+  assert.match(raw, /TOOL CALLS \(5\)/);
+
+  app.press("2");
+  const audit = screenOf(app).replace(/▀/g, " ");
+  assert.match(audit, /e ✕ Err 3/);
+  assert.match(audit, /T Tools 17/);
+  assert.match(audit, /✕ 3 tool errors \(3 distinct calls\)/);
 });
 
 test("a tool schema bust: the Session panel lists what changed, not the unchanged tool shown beside it", () => {
