@@ -1249,13 +1249,13 @@ test("app spans under a tool call (OTel http, db, cache) count as calls, their f
     { id: "s3-db", parentId: "s3-http", name: "db.SELECT invoices rollup", service: "otel:postgres", kind: "db", status: "warn", startMs: curl.startMs + 166, durationMs: 361, hot: true, detail: "361ms inside checkout tx", attributes: [{ key: "db.rows", value: "412890" }] },
   );
   t5.spans.push(
-    { id: "s5-http", parentId: npmTest.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "error", startMs: npmTest.startMs + 1880, durationMs: 1080, hot: true, detail: "500 deadlock detected", attributes: [{ key: "http.status_code", value: "500" }] },
-    { id: "s5-cache", parentId: "s5-http", name: "redis.GET idempotency:chk_9921", service: "otel:redis", kind: "cache", status: "ok", startMs: npmTest.startMs + 1900, durationMs: 18, detail: "MISS", attributes: [{ key: "cache.hit", value: "false" }] },
-    { id: "s5-db", parentId: "s5-http", name: "db.LOCK invoices", service: "otel:postgres", kind: "db", status: "error", startMs: npmTest.startMs + 1928, durationMs: 992, hot: true, detail: "ERROR 40P01: deadlock detected", attributes: [{ key: "sqlstate", value: "40P01" }] },
+    { id: "s5-http", parentId: npmTest.id, name: "POST /api/v2/checkout", service: "otel:billing-api", kind: "http", status: "error", startMs: npmTest.startMs + 900, durationMs: 1080, hot: true, detail: "500 deadlock detected", attributes: [{ key: "http.status_code", value: "500" }] },
+    { id: "s5-cache", parentId: "s5-http", name: "redis.GET idempotency:chk_9921", service: "otel:redis", kind: "cache", status: "ok", startMs: npmTest.startMs + 920, durationMs: 18, detail: "MISS", attributes: [{ key: "cache.hit", value: "false" }] },
+    { id: "s5-db", parentId: "s5-http", name: "db.LOCK invoices", service: "otel:postgres", kind: "db", status: "error", startMs: npmTest.startMs + 948, durationMs: 992, hot: true, detail: "ERROR 40P01: deadlock detected", attributes: [{ key: "sqlstate", value: "40P01" }] },
   );
 
   const a = computeSessionAnalytics(store);
-  assert.equal(a.toolCallCount, 12 + 5, "the agent's 12 calls and the 5 app spans");
+  assert.equal(a.toolCallCount, 13 + 5, "the agent's 13 calls and the 5 app spans");
   assert.equal(a.errorCount, 3);
   assert.equal(a.checkErrorCount, 1, "only the npm test is a check");
   assert.deepEqual(a.errorSamples.map((e) => [e.toolName, e.check, e.turnNumber]), [
@@ -1269,15 +1269,15 @@ test("app spans under a tool call (OTel http, db, cache) count as calls, their f
   assert.match(raw, /✕ 3 err · ⚡ 1 bust/);
   assert.match(raw, /HTTP POST \/api\/v2\/che… +[·▏▎▍▌▋▊▉█]+ +1\.1s/);
   assert.match(raw, /DB {3}db\.LOCK invoices +[·▏▎▍▌▋▊▉█]+ +992ms/);
-  assert.match(raw, /\+2 more spans · all listed in Detail below/);
+  assert.match(raw, /\+3 more spans · all listed in Detail below/);
   assert.match(raw, /✕ FAILED  POST \/api\/v2\/checkout  500 deadlock detected/);
   assert.match(raw, /✕ FAILED  db\.LOCK invoices  ERROR 40P01: deadlock detected/);
-  assert.match(raw, /TOOL CALLS \(5\)/);
+  assert.match(raw, /TOOL CALLS \(6\)/);
 
   app.press("2");
   const audit = screenOf(app).replace(/▀/g, " ");
   assert.match(audit, /e ✕ Err 3/);
-  assert.match(audit, /T Tools 17/);
+  assert.match(audit, /T Tools 18/);
   assert.match(audit, /✕ 3 tool errors \(3 distinct calls\)/);
 });
 

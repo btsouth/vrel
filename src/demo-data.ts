@@ -16,8 +16,8 @@ import type { ContextBlock, LogEntry, ToolSchemaSummary, Turn, VrelStore } from 
  * - cache writes use the 5-minute lifetime, the default with an API key. Turn 5 starts 7m 12s after turn 4 ended, so
  *   the entry had expired: it reads nothing and the whole previous prompt is sent again;
  * - a turn's output tokens are its thinking, reply and tool calls, which are the blocks the next request adds;
- * - a Bash result stays under the roughly 30,000 characters Claude Code keeps inline, and a Read under its 25,000
- *   token limit;
+ * - a Bash result stays under what Claude Code keeps inline (roughly 30,000 characters, or 10,000 for a command that
+ *   failed), and a Read under its 25,000 token limit;
  * - every tool span is a call the agent made, so the counts are the agent's own calls and failures.
  */
 const DEMO_CONTEXT: ContextBlock[][] = [
@@ -27,9 +27,9 @@ const DEMO_CONTEXT: ContextBlock[][] = [
     { source: "injected", name: "skill_listing", tokens: 2_700, measured: false },
     { source: "toolDefs", name: "built-in", tokens: 13_870, measured: false },
     { source: "injected", name: "agent_listing_delta", tokens: 1_200, measured: false },
-    { source: "injected", name: "environment", tokens: 900, measured: false },
+    { source: "injected", name: "environment", tokens: 1_030, measured: false },
     { source: "injected", name: "deferred_tools_delta", tokens: 870, measured: false },
-    { source: "prompt", tokens: 160, measured: false },
+    { source: "prompt", tokens: 30, measured: false },
   ],
   [
     { source: "thinking", tokens: 1_180, measured: true },
@@ -66,10 +66,11 @@ const DEMO_CONTEXT: ContextBlock[][] = [
   [
     { source: "thinking", tokens: 2_410, measured: true },
     { source: "reply", tokens: 420, measured: true },
-    { source: "toolCall", name: "Edit", tokens: 60, measured: true },
+    { source: "toolCall", name: "Edit", tokens: 50, measured: true },
     { source: "toolResult", name: "Edit", tokens: 40, measured: false },
-    { source: "toolCall", name: "Bash", tokens: 30, measured: true },
-    { source: "toolResult", name: "Bash", tokens: 6_560, measured: true, label: "npm test -- checkout.spec.ts" },
+    { source: "toolCall", name: "Bash", tokens: 40, measured: true },
+    { source: "toolResult", name: "Bash", tokens: 4_160, measured: true, label: "npm run db:migrate" },
+    { source: "toolResult", name: "Bash", tokens: 2_400, measured: true, label: "npm test -- checkout.spec.ts" },
   ],
 ];
 
@@ -405,11 +406,19 @@ export function createDemoStore(): VrelStore {
         {
           role: "assistant",
           label: "claude-opus-5-5",
-          thinking: "`src/billing/rollup.ts` changed on disk since I read it; the change is in the currency branch, not the query. The migration guide wants indexes built concurrently. Adding the index, then running the checkout tests.",
-          content: "Adding the index to `migrations/048.sql` the way the migration guide asks, then running the checkout tests.",
+          thinking: "`src/billing/rollup.ts` changed on disk since I read it; the change is in the currency branch, not the query. The migration guide wants indexes built concurrently. Adding the index, applying the migration, then running the checkout tests.",
+          content: "Adding the index to `migrations/048.sql` the way the migration guide asks, applying it, then running the checkout tests.",
           toolName: "Edit",
-          toolArgs: '{"file_path":"migrations/048.sql","old_string":"-- indexes","new_string":"CREATE INDEX CONCURRENTLY idx_invoices_org_created ON invoices (org_id, created_at DESC);"}',
-          toolResult: "Edited migrations/048.sql (+4/-1 lines)",
+          toolArgs: '{"file_path":"migrations/048.sql","old_string":"ALTER TABLE invoices ADD COLUMN currency_rate numeric;","new_string":"ALTER TABLE invoices ADD COLUMN currency_rate numeric;\\n\\nCREATE INDEX CONCURRENTLY idx_invoices_org_created ON invoices (org_id, created_at DESC);"}',
+          toolResult: "Edited migrations/048.sql (+2 lines)",
+        },
+        {
+          role: "tool",
+          label: "Bash",
+          content: "",
+          toolName: "Bash",
+          toolArgs: '{"command":"npm run db:migrate"}',
+          toolResult: "048.sql applied: idx_invoices_org_created built concurrently in 1.2s",
         },
         {
           role: "tool",
@@ -423,7 +432,8 @@ export function createDemoStore(): VrelStore {
       spans: [
         { id: "s5-1", name: "POST /v1/messages", service: "anthropic", kind: "llm", status: "warn", startMs: 0, durationMs: 51800, ttftMs: 5900, hot: true, detail: "0 cached · 117.2k sent again · 15.4k new · 2.9k out", attributes: [{ key: "usage.cache_write_tokens", value: "132594" }, { key: "usage.cache_write_5m_tokens", value: "132594" }] },
         { id: "s5-2", parentId: "s5-1", name: "Edit", service: "builtin", kind: "tool", status: "ok", startMs: 51812, durationMs: 18, detail: "", attributes: [{ key: "path", value: "migrations/048.sql" }] },
-        { id: "s5-3", parentId: "s5-1", name: "Bash", service: "builtin", kind: "tool", status: "error", startMs: 52020, durationMs: 3400, hot: true, detail: "FAIL checkout.spec.ts: 1 failed, 23 passed (deadlock detected)", attributes: [{ key: "tool.exit_code", value: "1" }] },
+        { id: "s5-4", parentId: "s5-1", name: "Bash", service: "builtin", kind: "tool", status: "ok", startMs: 51840, durationMs: 1460, detail: "", attributes: [{ key: "tool.exit_code", value: "0" }] },
+        { id: "s5-3", parentId: "s5-1", name: "Bash", service: "builtin", kind: "tool", status: "error", startMs: 53320, durationMs: 2100, hot: true, detail: "FAIL checkout.spec.ts: 1 failed, 23 passed (deadlock detected)", attributes: [{ key: "tool.exit_code", value: "1" }] },
       ],
       requestHeaders: [
         { key: "anthropic-version", value: "2023-06-01" },
@@ -464,6 +474,7 @@ export function createDemoStore(): VrelStore {
         {
           role: "assistant",
           label: "claude-opus-5-5",
+          thinking: "The index is in and the request is fast, but one test fails with a deadlock: two concurrent checkouts lock the same org's invoice rows in different orders. That is the unordered `FOR UPDATE` I saw in the handler.",
           content: "The failing test is a deadlock: two concurrent checkouts lock the same org's invoice rows in opposite order. Locking the rows in a fixed order in `src/checkout.ts`, then running the tests again.",
           toolName: "Edit",
           toolArgs: '{"file_path":"src/checkout.ts","old_string":"FOR UPDATE","new_string":"ORDER BY id FOR UPDATE"}',

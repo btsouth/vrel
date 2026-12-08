@@ -131,10 +131,10 @@ test("demo: tools are Claude Code's, every call has one row, and the failed test
     }
   }
   assert.deepEqual(turns.map((t) => t.messages.filter((m) => m.toolName).map((m) => m.toolName)), [
-    ["Bash", "Read"], ["Read", "Read", "Read"], ["Bash", "Read", "Read"], [], ["Edit", "Bash"], ["Edit", "Bash"],
+    ["Bash", "Read"], ["Read", "Read", "Read"], ["Bash", "Read", "Read"], [], ["Edit", "Bash", "Bash"], ["Edit", "Bash"],
   ], "calls per turn; turn 4 is a reply only");
   const a = computeSessionAnalytics(store);
-  assert.equal(toolCalls, 12, "the agent's own calls");
+  assert.equal(toolCalls, 13, "the agent's own calls");
   assert.equal(a.toolCallCount, toolCalls, "the call count is the agent's own calls, nothing else");
   assert.deepEqual(a.unusedToolTax.tools, [], "built-in tools are not reported as unused schemas");
   assert.deepEqual(a.findings.map((f) => f.id), ["tool-failure.Bash", "cache-bust.ttl5m", "context-item.toolResult.Read"], "no unused-tools finding");
@@ -153,14 +153,17 @@ test("demo: tool results stay within what Claude Code keeps inline, and raw requ
   for (const turn of turns) {
     for (const block of turn.contextAdded!) {
       if (block.source !== "toolResult") continue;
-      // Claude Code keeps roughly 30,000 characters of Bash output inline, and Read refuses a file above 25,000 tokens.
-      if (block.name === "Bash") assert.ok(block.tokens <= 7_500, `T${turn.index} Bash ${block.label}: ${block.tokens}`);
+      // Claude Code keeps roughly 30,000 characters of Bash output inline, or 10,000 of a command that failed, and
+      // Read refuses a file above 25,000 tokens.
+      const failed = block.label === "npm test -- checkout.spec.ts" && turn.index === 6;
+      if (block.name === "Bash") assert.ok(block.tokens <= (failed ? 2_500 : 7_500), `T${turn.index} Bash ${block.label}: ${block.tokens}`);
       if (block.name === "Read") assert.ok(block.tokens <= 25_000, `T${turn.index} Read ${block.label}: ${block.tokens}`);
     }
   }
   const results = turns.flatMap((t) => t.contextAdded!.filter((b) => b.source === "toolResult").map((b) => `${b.name} ${b.label ?? ""} ${b.tokens}`.trim()));
   assert.ok(results.includes("Read src/billing/rollup.ts 24600"), "the heaviest Read is just under the limit");
   assert.ok(results.some((r) => r.startsWith("Bash curl ")), "the curl output is in the prompt");
+  assert.ok(results.includes("Bash npm test -- checkout.spec.ts 2400"), "the failed test's output is the one held to the failure limit");
 
   // Turn n's request carries the first prompt and two messages for every earlier turn: 1, 3, 5, 7, 9, 11.
   const counts = turns.map((t) => {
